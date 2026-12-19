@@ -12,6 +12,7 @@ var fx: Node2D
 var camera: Camera2D
 var debug_layer: Node2D
 var info: Label
+var touch: Node2D
 var hitstop := 0.0
 var shake := 0.0
 var debug := false
@@ -46,6 +47,10 @@ func _ready() -> void:
 	add_child(camera)
 	var ui := CanvasLayer.new()
 	add_child(ui)
+	touch = Node2D.new()
+	touch.set_script(load("res://scripts/touch_controls.gd"))
+	touch.force_show = OS.has_feature("web_android") or OS.has_feature("web_ios") or "--touch" in OS.get_cmdline_user_args()
+	ui.add_child(touch)
 	info = Label.new()
 	info.position = Vector2(16, 10)
 	info.add_theme_font_size_override("font_size", 18)
@@ -98,7 +103,10 @@ func _physics_process(dt: float) -> void:
 	if shake < 0.3: shake = 0.0
 	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake
 	var mv: String = player.move_name if player.state == "attack" else ""
-	info.text = "A/D 移動  W/空白 跳  Shift 衝刺  J 輕攻擊(三段)  K 重攻擊(按住蓄力)  F1 判定框%s\n狀態: %s %s" % [
+	if touch.visible:
+		info.text = "◀ ▶ 移動　拳：三段連擊　重：按住蓄力飛踢　跳／衝\n狀態: %s %s" % [player.state, mv]
+	else:
+		info.text = "A/D 移動  W/空白 跳  Shift 衝刺  J 輕攻擊(三段)  K 重攻擊(按住蓄力)  F1 判定框%s\n狀態: %s %s" % [
 		" [開]" if debug else "", player.state, mv]
 	queue_redraw()
 	debug_layer.queue_redraw()

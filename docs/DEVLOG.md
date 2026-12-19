@@ -8,3 +8,10 @@
 - 修正：蓄力時招式時間越過停住點，飛踢會在蓄力中先飛出去而揮空
 - 測試：tests/run_tests.gd 10/10 通過（Godot 4.3 headless）
 - 待辦：鍵盤實機手感、Skeleton2D 評估、AI 對手、音效、手機觸控
+
+## 2026-12-19 手機版：觸控操作 + 網頁版
+- 新增 scripts/touch_controls.gd：多指觸控按鈕（◀ ▶ 拳 重 跳 衝），直接觸發 InputMap 動作
+- 內嵌精簡版 Noto Sans TC（assets/ui_font.otf，只含遊戲用字），網頁上中文不變方框
+- 新增網頁匯出設定 export_presets.cfg（無執行緒版，可放 GitHub Pages）；發布在 gh-pages 分支
+- 測試：headless 11/11 通過（新增多指觸控案例）；手機尺寸模擬瀏覽器實測畫面與觸控移動正常
+- 待辦：iPhone 實機試玩、修改中文字後要重新產生字型子集

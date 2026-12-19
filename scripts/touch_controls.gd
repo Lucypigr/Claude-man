@@ -1,0 +1,60 @@
+extends Node2D
+## 手機觸控按鈕：支援多指同時按（例如邊跑邊攻擊）。
+## 直接觸發 InputMap 動作，玩家邏輯不需要知道輸入來自鍵盤或觸控。
+## 只在觸控裝置顯示；桌面可在 main.gd 用 force_show 打開測試。
+
+const R := 62.0
+var buttons: Array = []     # {action, label, center, r}
+var fingers := {}           # 手指 index -> action
+var force_show := false
+
+func _ready() -> void:
+	z_index = 50
+	visible = force_show or DisplayServer.is_touchscreen_available()
+	buttons = [
+		{"action": "move_left",  "label": "◀", "center": Vector2(110, 610), "r": R},
+		{"action": "move_right", "label": "▶", "center": Vector2(260, 610), "r": R},
+		{"action": "light", "label": "拳",  "center": Vector2(1010, 615), "r": R},
+		{"action": "heavy", "label": "重",  "center": Vector2(1160, 545), "r": R},
+		{"action": "jump",  "label": "跳",  "center": Vector2(1040, 470), "r": R * 0.85},
+		{"action": "dash",  "label": "衝",  "center": Vector2(1180, 385), "r": R * 0.75},
+	]
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch or e is InputEventScreenDrag:
+		visible = true
+		var idx: int = e.index
+		var pos: Vector2 = get_canvas_transform().affine_inverse() * e.position
+		var hit := ""
+		if not (e is InputEventScreenTouch and not e.pressed):
+			for b in buttons:
+				if pos.distance_to(b.center) <= b.r * 1.15:
+					hit = b.action
+		var old: String = fingers.get(idx, "")
+		if old != hit:
+			if old != "": _release(old, idx)
+			if hit != "":
+				fingers[idx] = hit
+				Input.action_press(hit)
+			else:
+				fingers.erase(idx)
+		queue_redraw()
+		get_viewport().set_input_as_handled()
+
+func _release(action: String, idx: int) -> void:
+	fingers.erase(idx)
+	if not fingers.values().has(action):
+		Input.action_release(action)
+
+func is_held(action: String) -> bool:
+	return fingers.values().has(action)
+
+func _draw() -> void:
+	var font: Font = load("res://assets/ui_font.otf")
+	for b in buttons:
+		var held := is_held(b.action)
+		draw_circle(b.center, b.r, Color(1, 1, 1, 0.28 if held else 0.12))
+		draw_arc(b.center, b.r, 0, TAU, 40, Color(1, 1, 1, 0.55), 3, true)
+		var fs := int(b.r * 0.6)
+		var sz := font.get_string_size(b.label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs)
+		draw_string(font, b.center + Vector2(-sz.x / 2, fs * 0.35), b.label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs, Color(1, 1, 1, 0.85))

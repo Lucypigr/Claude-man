@@ -19,6 +19,7 @@ func _init() -> void:
 	await _run("滿蓄力飛踢：蓄滿自動放出仍能命中並彈回", t_full_charge)
 	await _run("血量歸零：木樁落地後重置血量並回位", t_hp_reset)
 	await _run("碰撞：衝刺/跳躍不穿牆、不陷地；木樁擊飛撞牆不穿出", t_walls)
+	await _run("觸控：多指同時按住移動並出拳", t_touch)
 	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -190,4 +191,24 @@ func t_full_charge():
 	await wait_until(func(): return p.state != "attack", 90)
 	if d.hit_count != 1: return "滿蓄力沒有命中 hits=%d" % d.hit_count
 	if p.position.x > d.home_x + 150: return "踢中後仍穿過太遠 px=%.0f" % p.position.x
+	return ""
+
+func _touch(idx: int, pos: Vector2, pressed: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = idx; e.position = pos; e.pressed = pressed
+	main.touch._input(e)
+
+func t_touch():
+	p.scripted = false
+	var x0: float = p.position.x
+	_touch(0, Vector2(260, 610), true)       # 按住 ▶
+	await step(10)
+	if p.position.x <= x0 + 20: return "按住右鍵沒有移動 dx=%.1f" % (p.position.x - x0)
+	_touch(1, Vector2(1010, 615), true)      # 第二指按拳
+	await step(2)
+	_touch(1, Vector2(1010, 615), false)
+	if p.move_name != "jab1": return "第二指出拳失敗 state=%s" % p.state
+	_touch(0, Vector2(260, 610), false)
+	await step(2)
+	if Input.is_action_pressed("move_right") or Input.is_action_pressed("light"): return "放開後動作沒有釋放"
 	return ""

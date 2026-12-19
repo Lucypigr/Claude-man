@@ -29,6 +29,18 @@ const P := {
 	"spin_mid":   {"spine": -100, "head": 0, "ua_f": 160, "fa_f": 140, "ua_b": -20, "fa_b": 20, "th_f": 5, "sh_f": 95, "th_b": 95, "sh_b": 88},
 	"spin_hit":   {"spine": -122, "head": -10, "ua_f": 205, "fa_f": 215, "ua_b": 160, "fa_b": 150, "th_f": -22, "sh_f": -22, "th_b": 95, "sh_b": 88},
 	"heavy_charge": {"spine": -42, "head": 25, "ua_f": 150, "fa_f": 120, "ua_b": 165, "fa_b": 140, "th_f": 8, "sh_f": 112, "th_b": 160, "sh_b": 75},
+	# ---- M02 ----
+	"launch_antic": {"spine": -60, "head": 15, "ua_f": 120, "fa_f": 150, "ua_b": 60, "fa_b": -20, "th_f": 25, "sh_f": 110, "th_b": 150, "sh_b": 70},
+	"launch_hit":   {"spine": -100, "head": -15, "ua_f": -85, "fa_f": -95, "ua_b": 130, "fa_b": 100, "th_f": 75, "sh_f": 95, "th_b": 110, "sh_b": 95},
+	"air_antic":    {"spine": -95, "head": 0, "ua_f": 140, "fa_f": -60, "ua_b": 60, "fa_b": -30, "th_f": 40, "sh_f": 120, "th_b": 110, "sh_b": 150},
+	"air_punch":    {"spine": -75, "head": 6, "ua_f": -10, "fa_f": -15, "ua_b": 120, "fa_b": -70, "th_f": 50, "sh_f": 110, "th_b": 115, "sh_b": 150},
+	"air_antic2":   {"spine": -100, "head": -5, "ua_f": -100, "fa_f": -140, "ua_b": 160, "fa_b": 130, "th_f": 100, "sh_f": 140, "th_b": 60, "sh_b": 120},
+	"air_kick":     {"spine": -115, "head": -10, "ua_f": 200, "fa_f": 210, "ua_b": -150, "fa_b": -160, "th_f": -10, "sh_f": -10, "th_b": 110, "sh_b": 160},
+	"dive_antic":   {"spine": -100, "head": -10, "ua_f": -120, "fa_f": -150, "ua_b": -60, "fa_b": -30, "th_f": 10, "sh_f": 100, "th_b": 60, "sh_b": 150},
+	"dive":         {"spine": -140, "head": 10, "ua_f": -110, "fa_f": -130, "ua_b": -160, "fa_b": -175, "th_f": 50, "sh_f": 52, "th_b": 150, "sh_b": 80},
+	"slash_antic":  {"spine": -40, "head": 20, "ua_f": 150, "fa_f": 170, "ua_b": 160, "fa_b": 175, "th_f": 20, "sh_f": 100, "th_b": 150, "sh_b": 170},
+	"slash_hit":    {"spine": -22, "head": 25, "ua_f": 5, "fa_f": -5, "ua_b": 170, "fa_b": 180, "th_f": 15, "sh_f": 95, "th_b": 160, "sh_b": 175},
+	"super_burst":  {"spine": -90, "head": -20, "ua_f": -35, "fa_f": -45, "ua_b": -145, "fa_b": -135, "th_f": 55, "sh_f": 75, "th_b": 125, "sh_b": 105},
 	"flykick":    {"spine": -122, "head": -15, "ua_f": 205, "fa_f": 222, "ua_b": -150, "fa_b": -172, "th_f": -6, "sh_f": -6, "th_b": 115, "sh_b": 175},
 }
 

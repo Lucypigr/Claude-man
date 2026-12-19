@@ -15,6 +15,11 @@ var bounced := false
 var airtime := 0.0
 var hit_count := 0
 var resets := 0
+# ---- M02 ----
+var hang_t := 0.0
+var juggle_hits := 0       # 這次離地後被打的次數（空中連段上限用）
+var slam_pending := false
+var slam_bounces := 0      # 測試用
 
 func _ready() -> void:
 	var shape := RectangleShape2D.new()
@@ -30,22 +35,47 @@ func _ready() -> void:
 func hurtbox() -> Rect2:
 	return Rect2(global_position + Vector2(-26, -175), Vector2(52, 175))
 
-func take_hit(dir: int, prof: Dictionary, mult: float) -> void:
+## 受擊。回傳 true 表示這次觸發了空中滯空（攻擊方也跟著滯空）。
+func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
+	var airborne := state == "launched" or not is_on_floor()
+	if not airborne: juggle_hits = 0
+	juggle_hits += 1
 	hit_count += 1
 	hp = max(0, hp - int(round(float(prof.damage) * mult)))
 	flash = Feel.FLASH_TIME
 	var kb: Vector2 = prof.knockback * mult
+	if prof.get("slam", false):
+		slam_pending = true
+	var can_hang: bool = prof.get("hang", false) and (prof.get("ignore_limit", false) or juggle_hits <= Feel.AIR_JUGGLE_LIMIT)
+	if airborne and prof.get("hang", false) and not prof.launch:
+		# 空中輕擊：未超過上限 → 滯空；超過 → 正常掉落
+		state = "launched"
+		velocity.x = dir * kb.x
+		if can_hang:
+			hang_t = Feel.AIR_HANG_TIME
+			velocity.y = kb.y
+		else:
+			hang_t = 0.0
+			velocity.y = maxf(velocity.y, Feel.JUGGLE_DROP_SPEED)
+		rot_v = dir * 300.0
+		return can_hang
 	if prof.launch or hp == 0:
+		if can_hang: hang_t = Feel.AIR_HANG_TIME
+		elif prof.get("hang", false):
+			hang_t = 0.0
 		state = "launched"
 		velocity = Vector2(dir * kb.x, kb.y if kb.y != 0.0 else -450.0)
 		rot_v = dir * 900.0
 		bounced = false
 		airtime = 0.0
+		if prof.get("hang", false) and not can_hang:
+			velocity.y = maxf(velocity.y, Feel.JUGGLE_DROP_SPEED)
 	else:
 		state = "hurt"
 		velocity.x = dir * kb.x
 		timer = 0.25
 		wob_v += dir * 14.0
+	return can_hang and airborne
 
 func tick(dt: float) -> void:
 	flash -= dt
@@ -81,20 +111,35 @@ func tick(dt: float) -> void:
 		"idle":
 			velocity.x = 0
 			if absf(home_x - position.x) > 4.0: state = "returning"
-	velocity.y += Feel.GRAVITY * dt
+	velocity.y += Feel.GRAVITY * dt * (Feel.AIR_HANG_GRAVITY if hang_t > 0 else 1.0)
+	hang_t -= dt
+	var ts: float = game.time_scale if game else 1.0
+	velocity *= ts
 	move_and_slide()
+	if ts > 0: velocity /= ts
 	if state == "launched":
 		if is_on_wall():
 			velocity.x = -prev_v.x * 0.45
 			rot_v = -rot_v
 		if is_on_floor() and airtime > 0.05 and prev_v.y >= 0:
-			if not bounced and prev_v.y > 500:
+			if slam_pending:
+				# 下砸：重重砸地後高高反彈一次
+				slam_pending = false
+				bounced = true
+				slam_bounces += 1
+				velocity.y = -maxf(prev_v.y * Feel.SLAM_BOUNCE, 650.0)
+				velocity.x = prev_v.x * 0.4
+				game.add_shake(12.0)
+				game.fx.burst(global_position + Vector2(0, -10), 1, 14, 1.2)
+				game.fx.burst(global_position + Vector2(0, -10), -1, 14, 1.2)
+			elif not bounced and prev_v.y > 500:
 				velocity.y = -prev_v.y * Feel.DUMMY_BOUNCE
 				velocity.x = prev_v.x * 0.6
 				bounced = true
 				game.add_shake(4.0)
 			else:
 				state = "down"; timer = Feel.DUMMY_RECOVER_DELAY
+				juggle_hits = 0; hang_t = 0.0
 	queue_redraw()
 
 func _draw() -> void:

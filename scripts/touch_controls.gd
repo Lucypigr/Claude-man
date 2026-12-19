@@ -7,6 +7,7 @@ const R := 62.0
 var buttons: Array = []     # {action, label, center, r}
 var fingers := {}           # 手指 index -> action
 var force_show := false
+var is_ready_fn: Callable   # 回傳某動作目前是否可用（必殺能量未滿時為 false）
 
 func _ready() -> void:
 	z_index = 50
@@ -18,6 +19,9 @@ func _ready() -> void:
 		{"action": "heavy", "label": "重",  "center": Vector2(1160, 545), "r": R},
 		{"action": "jump",  "label": "跳",  "center": Vector2(1040, 470), "r": R * 0.85},
 		{"action": "dash",  "label": "衝",  "center": Vector2(1180, 385), "r": R * 0.75},
+		# ---- M02 ----
+		{"action": "aim_up", "label": "▲", "center": Vector2(185, 480), "r": R * 0.8},
+		{"action": "super",  "label": "必", "center": Vector2(870, 640), "r": R * 0.8},
 	]
 
 func _input(e: InputEvent) -> void:
@@ -35,14 +39,21 @@ func _input(e: InputEvent) -> void:
 			if old != "": _release(old, idx)
 			if hit != "":
 				fingers[idx] = hit
+				press_frame[hit] = Engine.get_physics_frames()
 				Input.action_press(hit)
 			else:
 				fingers.erase(idx)
 		queue_redraw()
 		get_viewport().set_input_as_handled()
 
+var press_frame := {}       # 動作 -> 按下時的物理幀
+
 func _release(action: String, idx: int) -> void:
 	fingers.erase(idx)
+	if fingers.values().has(action): return
+	# 很快的點擊：至少保留 2 個物理幀再放開，確保遊戲讀得到這次按下
+	while Engine.get_physics_frames() - int(press_frame.get(action, -10)) < 2:
+		await get_tree().physics_frame
 	if not fingers.values().has(action):
 		Input.action_release(action)
 
@@ -53,8 +64,11 @@ func _draw() -> void:
 	var font: Font = load("res://assets/ui_font.otf")
 	for b in buttons:
 		var held := is_held(b.action)
-		draw_circle(b.center, b.r, Color(1, 1, 1, 0.28 if held else 0.12))
-		draw_arc(b.center, b.r, 0, TAU, 40, Color(1, 1, 1, 0.55), 3, true)
+		var usable: bool = is_ready_fn.call(b.action) if is_ready_fn.is_valid() else true
+		var a := 1.0 if usable else 0.35
+		var ring := Color(1, 0.85, 0.3, 0.9) if (b.action == "super" and usable) else Color(1, 1, 1, 0.55 * a)
+		draw_circle(b.center, b.r, Color(1, 1, 1, (0.28 if held else 0.12) * a))
+		draw_arc(b.center, b.r, 0, TAU, 40, ring, 3, true)
 		var fs := int(b.r * 0.6)
 		var sz := font.get_string_size(b.label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs)
-		draw_string(font, b.center + Vector2(-sz.x / 2, fs * 0.35), b.label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs, Color(1, 1, 1, 0.85))
+		draw_string(font, b.center + Vector2(-sz.x / 2, fs * 0.35), b.label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs, Color(1, 1, 1, 0.85 * a))

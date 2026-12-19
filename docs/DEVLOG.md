@@ -15,3 +15,8 @@
 - 新增網頁匯出設定 export_presets.cfg（無執行緒版，可放 GitHub Pages）；發布在 gh-pages 分支
 - 測試：headless 11/11 通過（新增多指觸控案例）；手機尺寸模擬瀏覽器實測畫面與觸控移動正常
 - 待辦：iPhone 實機試玩、修改中文字後要重新產生字型子集
+
+## 2026-12-19 改用 GitHub Actions 部署
+- 新增 .github/workflows/deploy.yml：推到 main 時下載 Godot 4.3（有快取）、跑 headless 測試、匯出網頁版、部署到 Pages；測試沒過就不部署
+- 需要在 Settings → Pages 把 Source 設成 GitHub Actions（一次性）
+- gh-pages 分支先保留當備援，之後不再更新

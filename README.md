@@ -4,6 +4,7 @@
 
 ## 線上試玩（手機可玩）
 https://lucypigr.github.io/Claude-man/ （iPhone 請橫放）
+推到 main 後由 GitHub Actions 自動測試並部署（.github/workflows/deploy.yml）。
 
 ## 執行
 用 Godot 4.3 以上開啟 `project.godot`，按 F5。

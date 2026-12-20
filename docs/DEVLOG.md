@@ -83,3 +83,16 @@
 - 發佈：project version 1.0.0（標題顯示）；Web 直向旋轉提示；設定加全螢幕鍵（iPhone 隱藏）；Windows 匯出設定；
   CI：推送 v* tag → 建置 Windows 版 zip 並上傳 GitHub Release（只用 GITHUB_TOKEN）；網頁部署限定 main
 - 測試：run_tests.gd 48/48；ai_matches.gd problems=0；本機 Windows 匯出成功（StickFight.exe 87 MB）
+
+## 2026-12-20 M06：街頭清關模式核心
+- 還原點：commit fe9ab68（M05 v1.0.0 完成狀態）
+- 資料：data/street.gd（敵人種類 ENEMIES、關卡 STAGES、戰鬥規則常數）；StreetData.layout() 算出區段位置
+- scripts/street.gd：區段鎖定（隱形牆、相機鎖定）→ 波次依資料生成（同時最多 5 名）→ 清空判定 → GO → 解鎖；
+  5 個區段打完 STAGE CLEAR；玩家 KO → GAME OVER（RETRY / MAIN MENU）；補血物（掉落 35%、+30）；街頭 HUD
+- scripts/mob_controller.gd：雜兵控制來源（進場→游走包夾→拿到攻擊權杖才出手→休息）；近戰雜兵（拳/二連拳）、衝撞型（蓄力飛踢）
+- 攻擊權杖同時最多 2 名；玩家被打中後 0.7 秒不發新權杖（喘息）；敵人間距互推；敵人進場後被區段牆擋住
+- 被擊飛的敵人撞到其他敵人：bump（Feel.HIT）小傷害＋擊飛；敵人死亡擊飛＋淡出
+- 雜兵：不套用單一連段上限（只套遞減）；攻擊力倍率 dmg_mul（近戰 0.5、衝撞 0.3）
+- 背景街頭主題：高樓天際線、霓虹招牌店面、路燈、車道線；圖層以 1600px 無縫循環＋視差
+- 主選單新增 STREET；修正：雜兵在打擊停頓中按的攻擊被延後出手、權杖已歸還造成同時 3 名出招
+- 測試：run_tests.gd 57/57（新增街頭 9 項）；street_bot.gd 自動通關 6/6；ai_matches problems=0（新手 vs 困難驗收改為 12 場、≤5 勝）

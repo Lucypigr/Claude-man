@@ -62,6 +62,16 @@ func _init() -> void:
 	await _run_vs("M05 特效等級：低特效粒子較少、無殘影；物件池上限", t_effects)
 	await _run_menu("M05 FPS 顯示與設定保存、標題版本號", t_fps_version)
 	await _run_vs("M05 效能：AI 對戰邏輯每幀平均耗時", t_perf, false)
+	# ---- M06 ----
+	await _run_street("M06 區段：走進區段鎖定、清空前出不去、清空後解鎖可前進", t_street_lock)
+	await _run_street("M06 波次：依資料生成、同時在場不超過上限、清空判定", t_street_waves)
+	await _run_street("M06 群體 AI：攻擊權杖上限、不疊成一團、不跑出畫面", t_street_tokens)
+	await _run_street("M06 多目標：一般攻擊與必殺同時命中多名敵人", t_street_multi)
+	await _run_street("M06 敵人互撞：被擊飛的敵人撞到其他敵人造成傷害", t_street_bump)
+	await _run_street("M06 補血物與血量不回滿", t_street_pickup)
+	await _run_street("M06 GAME OVER 與重新開始", t_street_gameover)
+	await _run_street("M06 打完所有區段顯示 STAGE CLEAR", t_street_clear)
+	await _run_street("M06 效能：5 名敵人同時在場的邏輯耗時", t_street_perf)
 	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -106,6 +116,23 @@ func _run_menu(name: String, f: Callable) -> void:
 	root.add_child(main)          # 預設 start_mode = "menu"
 	await process_frame
 	p = null; e = null; d = null
+	var err = await f.call()
+	if err == null or err == "":
+		passed += 1; print("PASS  ", name)
+	else:
+		failed += 1; print("FAIL  ", name, "  -> ", err)
+
+var st: Node   # 街頭模式控制器
+
+func _run_street(name: String, f: Callable) -> void:
+	if main: main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	main.start_mode = "street"
+	root.add_child(main)
+	await process_frame
+	p = main.player; e = null; d = null
+	st = main.street_ctl
+	p.scripted = true
 	var err = await f.call()
 	if err == null or err == "":
 		passed += 1; print("PASS  ", name)
@@ -1084,5 +1111,217 @@ func t_perf():
 		total += main.perf_us; mx = maxi(mx, main.perf_us); n += 1
 	var avg := float(total) / n / 1000.0
 	print("    效能：邏輯平均 %.3f ms / 最高 %.3f ms（%d 幀）" % [avg, mx / 1000.0, n])
+	if avg > 3.0: return "邏輯平均 %.2f ms 太慢" % avg
+	return ""
+
+# ================= M06 =================
+func _enter_section() -> void:
+	var s: Dictionary = st.section()
+	p.position.x = float(s.x0) + StreetData.LOCK_TRIGGER + 40
+	await step(3)
+
+func _kill_all() -> void:
+	for m in st.alive_mobs():
+		m.hp = 1
+		main.check_hit(p, m.hurtbox(), "light", [], 1.0)
+
+func _clear_section(max_frames := 3000, keep_hp := true) -> bool:
+	for i in max_frames:
+		if keep_hp: p.hp = p.max_hp
+		if st.state != "locked": return true
+		if i % 20 == 0: await _kill_all()
+		await step()
+	return st.state != "locked"
+
+func t_street_lock():
+	if st.state != "advance": return "開始時應為前進狀態（%s）" % st.state
+	await _enter_section()
+	if st.state != "locked": return "走進區段沒有鎖定"
+	var s: Dictionary = st.section()
+	await step(5)
+	# 往左走出不去
+	for i in 120: await step(1, {"left": true})
+	if p.position.x < float(s.x0) - 5: return "鎖定時可以往左離開區段（x=%.0f）" % p.position.x
+	p.position.x = float(s.x1) - 100
+	for i in 120: await step(1, {"right": true})
+	if p.position.x > float(s.x1) + 5: return "鎖定時可以往右離開區段（x=%.0f）" % p.position.x
+	var ok := await _clear_section()
+	if not ok: return "區段沒有清空"
+	if st.state != "advance" or st.section_i != 1: return "清空後沒有解鎖（%s, %d）" % [st.state, st.section_i]
+	if st.go_t <= 0: return "沒有顯示 GO"
+	for i in 120: await step(1, {"right": true})
+	if p.position.x <= float(s.x1) + 5: return "解鎖後無法前進（x=%.0f）" % p.position.x
+	return ""
+
+func t_street_waves():
+	# 第 5 區段第二波有 6 名敵人，驗證同時在場上限
+	st.section_i = 4
+	var spawned0: int = st.spawned
+	await _enter_section()
+	var sec: Dictionary = st.section()
+	var total := 0
+	for w in sec.waves: total += w.size()
+	var maxalive := 0
+	for i in 4000:
+		p.hp = p.max_hp
+		maxalive = maxi(maxalive, st.alive_mobs().size())
+		if st.state != "locked": break
+		if i % 40 == 0 and st.alive_mobs().size() >= 1:
+			var m = st.alive_mobs()[0]
+			m.hp = 1; main.check_hit(p, m.hurtbox(), "light", [], 1.0)
+		await step()
+	if st.state == "locked": return "波次沒有清空"
+	if st.spawned - spawned0 != total: return "生成數 %d，資料定義 %d" % [st.spawned - spawned0, total]
+	if maxalive > StreetData.MAX_ON_FIELD: return "同時在場 %d 名，超過上限 %d" % [maxalive, StreetData.MAX_ON_FIELD]
+	if st.kills != total: return "擊倒數 %d 應為 %d" % [st.kills, total]
+	return ""
+
+func t_street_tokens():
+	st.section_i = 3
+	await _enter_section()
+	var max_atk := 0
+	var overlap_frames := 0
+	var outside := 0
+	var frames := 0
+	var b: Vector2 = st.bounds()
+	for i in 1500:
+		p.hp = p.max_hp
+		await step()
+		if st.tokens.size() > StreetData.MAX_ATTACKERS: return "權杖數 %d 超過上限" % st.tokens.size()
+		var alive: Array = st.alive_mobs()
+		var atk := 0
+		for m in alive:
+			if m.state == "attack": atk += 1
+			if m.controller.mode != "enter" and (m.position.x < b.x - 10 or m.position.x > b.y + 10): outside += 1
+		max_atk = maxi(max_atk, atk)
+		if alive.size() >= 3:
+			frames += 1
+			var stacked := 0
+			for a in alive:
+				for c in alive:
+					if a != c and absf(a.position.x - c.position.x) < 20 and a.state == "idle" and c.state == "idle": stacked += 1
+			if stacked > 0: overlap_frames += 1
+	if max_atk > StreetData.MAX_ATTACKERS: return "同時有 %d 名敵人在出招" % max_atk
+	if st.max_tokens_seen < 1: return "敵人沒有拿權杖攻擊"
+	if outside > 0: return "有敵人在區段外（%d 幀）" % outside
+	if frames > 0 and float(overlap_frames) / frames > 0.1: return "敵人疊在一起的比例太高（%d/%d）" % [overlap_frames, frames]
+	return ""
+
+func t_street_multi():
+	await _enter_section()
+	await step(2)
+	for m in st.alive_mobs(): m.queue_free(); st.mobs.erase(m); main.actors.erase(m)
+	st.queue = []
+	var ms := []
+	for i in 3:
+		var m = st.spawn("grunt", "right")
+		m.position = Vector2(p.position.x + 70 + i * 45, 620)
+		m.controller.mode = "cooldown"; m.controller.mode_t = 99
+		ms.append(m)
+	await step(3)
+	p.facing = 1
+	var rect := Rect2(p.global_position + Vector2(20, -220), Vector2(220, 220))
+	main.check_hit(p, rect, "light", [], 1.0)
+	for m in ms:
+		if m.hit_count != 1: return "一般攻擊沒有同時命中所有敵人 %s" % [ms.map(func(x): return x.hit_count)]
+	await step(60)
+	for m in ms: m.reset_for_round(m.position.x, -1); m.hp = 200; m.max_hp = 200
+	await step(3)
+	p.meter = Feel.METER_MAX
+	await press("super")
+	await wait_until(func(): return p.state != "attack", 150)
+	var hit := 0
+	for m in ms: if m.hit_count >= 2: hit += 1
+	if hit < 3: return "必殺只命中 %d / 3 名敵人" % hit
+	return ""
+
+func t_street_bump():
+	await _enter_section()
+	for m in st.alive_mobs(): m.queue_free(); st.mobs.erase(m); main.actors.erase(m)
+	st.queue = []
+	var a = st.spawn("grunt", "right"); var b = st.spawn("grunt", "right")
+	a.position = Vector2(p.position.x + 80, 620); b.position = Vector2(p.position.x + 260, 620)
+	for m in [a, b]: m.controller.mode = "cooldown"; m.controller.mode_t = 99; m.hp = 200; m.max_hp = 200
+	await step(3)
+	var hp0: int = b.hp
+	p.facing = 1
+	main.check_hit(p, a.hurtbox(), "heavy", [], 1.0)
+	var ok := await wait_until(func(): return b.hit_count > 0, 60)
+	if not ok: return "被擊飛的敵人撞到別人沒有效果（a vx=%.0f）" % a.velocity.x
+	if b.hp >= hp0: return "互撞沒有造成傷害"
+	if a.hit_count != 1: return "互撞不應讓撞人的一方再受傷"
+	return ""
+
+func t_street_pickup():
+	p.hp = 50
+	st.spawn_pickup(p.position.x + 10)
+	await step(3)
+	if p.hp != 50 + StreetData.HEAL_AMOUNT: return "沒有拾取補血（hp=%d）" % p.hp
+	p.hp = p.max_hp - 5
+	st.spawn_pickup(p.position.x)
+	await step(3)
+	if p.hp != p.max_hp: return "補血超過上限或沒有回復（%d）" % p.hp
+	# 區段之間不回滿
+	p.hp = 70
+	p.set_meta("x", 0)
+	await _enter_section()
+	p.hp = 70
+	for m in st.alive_mobs(): m.controller.mode = "cooldown"; m.controller.mode_t = 999   # 不讓敵人打玩家
+	await _clear_section(3000, false)
+	for n in st.pickups: n.queue_free()
+	st.pickups = []
+	await step(30)
+	if st.state != "advance": return "區段沒有清空"
+	if p.hp != 70: return "區段之間血量被改變（%d）" % p.hp
+	return ""
+
+func t_street_gameover():
+	await _enter_section()
+	p.hp = 1
+	var m = st.alive_mobs()[0] if st.alive_mobs().size() > 0 else st.spawn("grunt", "right")
+	main.check_hit(m, p.hurtbox(), "light", [], 1.0)
+	await wait_until(func(): return st.state == "game_over", 30)
+	if st.state != "game_over": return "血量歸零沒有 GAME OVER（%s）" % st.state
+	var ok := await wait_until(func(): return main.menus.street_box.visible, 200)
+	if not ok: return "沒有顯示重試按鈕"
+	main.menus.btn_street_retry.pressed.emit()
+	p = main.player; p.scripted = true; st = main.street_ctl
+	await step(3)
+	if main.mode != "street" or main.street_ctl.state != "advance" or main.street_ctl.section_i != 0: return "重新開始沒有重置街道"
+	if main.player.hp != main.player.max_hp or main.player.ko: return "重新開始玩家沒有回滿"
+	if main.menus.street_box.visible: return "重新開始後按鈕應隱藏"
+	return ""
+
+func t_street_clear():
+	for i in st.layout.sections.size():
+		await _enter_section()
+		var ok := await _clear_section()
+		if not ok: return "第 %d 區段沒有清空" % (i + 1)
+	if st.state != "stage_clear": return "打完所有區段沒有 STAGE CLEAR（%s）" % st.state
+	var ok2 := await wait_until(func(): return main.menus.street_box.visible, 200)
+	if not ok2: return "過關後沒有顯示按鈕"
+	main.go_menu()
+	if main.screen != "menu" or main.street_ctl.mobs.size() != 0: return "回主選單沒有清理街道"
+	return ""
+
+func t_street_perf():
+	st.section_i = 4
+	await _enter_section()
+	for i in 600:                       # 先清掉第一波（3 名），第二波有 6 名（同時最多 5 名）
+		if st.wave_i >= 1: break
+		if i % 10 == 0: await _kill_all()
+		await step()
+	await step(240)
+	var total := 0; var mx := 0; var n := 0; var most := 0
+	for i in 1200:
+		p.hp = p.max_hp
+		if i % 30 == 0: main.fx.burst(p.global_position + Vector2(0, -100), 1, 26, 1.4)
+		await physics_frame
+		most = maxi(most, st.alive_mobs().size())
+		if st.alive_mobs().size() >= 4:
+			total += main.perf_us; mx = maxi(mx, main.perf_us); n += 1
+	if n == 0: return "沒有 4 名以上敵人同時在場（最多 %d）" % most
+	var avg := float(total) / n / 1000.0
+	print("    街頭效能（%d 名以上敵人，%d 幀）：邏輯平均 %.3f ms / 最高 %.3f ms" % [4, n, avg, mx / 1000.0])
 	if avg > 3.0: return "邏輯平均 %.2f ms 太慢" % avg
 	return ""

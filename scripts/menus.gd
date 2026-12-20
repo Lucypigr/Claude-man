@@ -38,6 +38,7 @@ func _ready() -> void:
 	_build_settings()
 	_build_pause()
 	_build_over()
+	_build_street_over()
 	pause_btn = _btn("II", func(): game.pause_game(), Vector2(56, 40), 22)
 	pause_btn.position = Vector2(612, 92)
 	root.add_child(pause_btn)
@@ -128,6 +129,7 @@ func _build_main() -> void:
 	v.add_child(sub)
 	var gap := Control.new(); gap.custom_minimum_size = Vector2(0, 20); v.add_child(gap)
 	_center(v, _btn("VERSUS", func(): show_panel("difficulty")))
+	_center(v, _btn("STREET", func(): game.start_street(), Vector2(320, 58), 26, true))
 	_center(v, _btn("TRAINING", func(): game.start_training(), Vector2(320, 58), 26, true))
 	_center(v, _btn("SETTINGS", func(): open_settings("main")))
 	version_label = Label.new()
@@ -198,6 +200,26 @@ func _build_pause() -> void:
 	_center(v, _btn("RESTART", func(): game.restart_current(), Vector2(320, 58), 26, true))
 	_center(v, _btn("SETTINGS", func(): open_settings("pause")))
 	_center(v, _btn("MAIN MENU", func(): game.go_menu()))
+
+var street_box: VBoxContainer
+var btn_street_retry: Button
+func _build_street_over() -> void:
+	street_box = VBoxContainer.new()
+	street_box.add_theme_constant_override("separation", 12)
+	street_box.position = Vector2(480, 420)
+	btn_street_retry = _btn("RETRY", func(): hide_street_over(); game.start_street(game.stage_id), Vector2(320, 54), 24, true)
+	street_box.add_child(btn_street_retry)
+	street_box.add_child(_btn("MAIN MENU", func(): hide_street_over(); game.go_menu(), Vector2(320, 54), 24))
+	street_box.visible = false
+	root.add_child(street_box)
+
+func show_street_over(cleared: bool) -> void:
+	btn_street_retry.text = "PLAY AGAIN" if cleared else "RETRY"
+	street_box.visible = true
+	btn_street_retry.grab_focus()
+
+func hide_street_over() -> void:
+	if street_box: street_box.visible = false
 
 func _build_over() -> void:
 	over_box = VBoxContainer.new()

@@ -1,0 +1,322 @@
+extends Node2D
+## 街頭清關模式：區段鎖定/解鎖、波次生成與清空判定、攻擊權杖、敵人間距與互撞、相機目標、
+## 補血物、擊倒/連段計數、STAGE CLEAR / GAME OVER，並繪製街頭模式 HUD（放在 UI 層）。
+## 關卡與敵人資料在 data/street.gd。
+
+const FIGHTER := preload("res://scripts/fighter.gd")
+const MOB := preload("res://scripts/mob_controller.gd")
+const LOCK_LAYER := 8
+
+var game: Node
+var stage_id := "street1"
+var layout: Dictionary
+var state := "advance"         # advance / locked / stage_clear / game_over
+var section_i := 0             # 目前（或下一個）區段
+var wave_i := 0
+var queue: Array = []          # 待生成 [{type, side, t}]
+var wave_t := 0.0
+var mobs: Array = []           # 在場敵人（含死亡淡出中）
+var tokens: Array = []         # 持有攻擊權杖的控制器
+var max_tokens_seen := 0       # 測試用
+var breather := 0.0            # 玩家剛被打中：暫停發放新權杖
+var kills := 0
+var combo := 0
+var combo_t := 0.0
+var best_combo := 0
+var go_t := 0.0                # GO → 顯示時間
+var end_t := 0.0
+var bodies: Array = []
+var lock_l: StaticBody2D
+var lock_r: StaticBody2D
+var pickups: Array = []
+var _bumped := {}              # 被擊飛的敵人 -> 已撞過的敵人
+var _counted := {}
+var font: Font
+var cjk: Font
+var spawned := 0               # 測試用
+
+func setup(g: Node, sid: String) -> void:
+	game = g
+	stage_id = sid
+	font = load("res://assets/fonts/kenney_future.ttf")
+	cjk = load("res://assets/ui_font.otf")
+	layout = StreetData.layout(sid)
+	_build_bodies()
+	state = "advance"; section_i = 0; wave_i = 0; queue = []
+	kills = 0; combo = 0; best_combo = 0; go_t = 0.0; end_t = 0.0
+	visible = true
+
+func teardown() -> void:
+	for m in mobs: if is_instance_valid(m): game.actors.erase(m); m.queue_free()
+	mobs = []; tokens = []; _bumped = {}; _counted = {}
+	for p in pickups: if is_instance_valid(p): p.queue_free()
+	pickups = []
+	for b in bodies: if is_instance_valid(b): b.queue_free()
+	bodies = []
+	visible = false
+
+func _box(rect: Rect2, layer: int) -> StaticBody2D:
+	var body := StaticBody2D.new()
+	var shape := RectangleShape2D.new()
+	shape.size = rect.size
+	var cs := CollisionShape2D.new()
+	cs.shape = shape
+	body.position = rect.get_center()
+	body.add_child(cs)
+	body.collision_layer = layer
+	body.collision_mask = 0
+	game.add_child(body)
+	bodies.append(body)
+	return body
+
+func _build_bodies() -> void:
+	var end: float = layout.end
+	_box(Rect2(-600, 620, end + 1200, 400), 1)          # 長地面
+	_box(Rect2(-400, -800, 400, 1800), 1)               # 起點牆
+	_box(Rect2(end, -800, 400, 1800), 1)                # 終點牆
+	_box(Rect2(-600, -1200, end + 1200, 400), 1)        # 天花板
+	lock_l = _box(Rect2(-5000, -800, 200, 1800), LOCK_LAYER)   # 區段鎖定用隱形牆（先放遠處）
+	lock_r = _box(Rect2(-5000, -800, 200, 1800), LOCK_LAYER)
+
+func section() -> Dictionary:
+	return layout.sections[mini(section_i, layout.sections.size() - 1)]
+
+## 目前可活動範圍（鎖定時為區段範圍，否則為整條街）。
+func bounds() -> Vector2:
+	if state == "locked":
+		var s := section()
+		return Vector2(s.x0, s.x1)
+	return Vector2(0.0, float(layout.end))
+
+func camera_x(player_x: float) -> float:
+	if state == "locked":
+		var s := section()
+		return clampf(player_x, float(s.x0) + 640.0, float(s.x1) - 640.0)
+	return clampf(player_x, 640.0, float(layout.end) - 640.0)
+
+# ---------------- 攻擊權杖 ----------------
+func request_token(ctrl) -> bool:
+	if ctrl in tokens: return true
+	if tokens.size() >= StreetData.MAX_ATTACKERS or breather > 0: return false
+	tokens.append(ctrl)
+	max_tokens_seen = maxi(max_tokens_seen, tokens.size())
+	return true
+
+func release_token(ctrl) -> void:
+	tokens.erase(ctrl)
+
+func on_mob_entered(m: Node2D) -> void:
+	m.collision_mask = 1 | LOCK_LAYER       # 進場後才會被區段牆擋住（不會跑到畫面外）
+
+func on_player_hurt() -> void:
+	breather = StreetData.HIT_BREATHER
+
+func on_player_hit() -> void:
+	combo += 1
+	combo_t = 1.4
+	best_combo = maxi(best_combo, combo)
+
+# ---------------- 主流程 ----------------
+func tick(dt: float) -> void:
+	var p: Node2D = game.player
+	combo_t -= dt
+	breather -= dt
+	if combo_t <= 0: combo = 0
+	go_t -= dt
+	match state:
+		"advance":
+			if section_i < layout.sections.size():
+				var s := section()
+				if p.global_position.x > float(s.x0) + StreetData.LOCK_TRIGGER:
+					_lock(s)
+		"locked":
+			_tick_waves(dt)
+		"stage_clear", "game_over":
+			end_t += dt
+	_tick_mobs(dt)
+	_tick_pickups(dt)
+	if state not in ["game_over", "stage_clear"] and p.ko:
+		state = "game_over"; end_t = 0.0
+		game.on_street_over(false)
+	queue_redraw()
+
+func _lock(s: Dictionary) -> void:
+	state = "locked"
+	wave_i = 0
+	lock_l.position.x = float(s.x0) - 100.0
+	lock_r.position.x = float(s.x1) + 100.0
+	_start_wave()
+	game.sfx("ui_open")
+
+func _start_wave() -> void:
+	var waves: Array = section().waves
+	queue = []
+	for e in waves[wave_i]: queue.append({"type": e.type, "side": e.side, "t": float(e.delay)})
+	wave_t = 0.0
+
+func alive_mobs() -> Array:
+	return mobs.filter(func(m): return is_instance_valid(m) and not m.ko)
+
+func _tick_waves(dt: float) -> void:
+	wave_t += dt
+	# 依延遲生成，但同時在場不超過上限
+	while not queue.is_empty() and queue[0].t <= wave_t and alive_mobs().size() < StreetData.MAX_ON_FIELD:
+		var e: Dictionary = queue.pop_front()
+		spawn(e.type, e.side)
+	if queue.is_empty() and alive_mobs().is_empty():
+		wave_i += 1
+		if wave_i < section().waves.size():
+			_start_wave()
+		else:
+			_unlock()
+
+func _unlock() -> void:
+	lock_l.position.x = -5000; lock_r.position.x = -5000
+	section_i += 1
+	if section_i >= layout.sections.size():
+		state = "stage_clear"; end_t = 0.0
+		game.sfx("ui_confirm")
+		game.on_street_over(true)
+	else:
+		state = "advance"
+		go_t = 3.0
+		game.sfx("ui_confirm")
+
+func spawn(type: String, side_name: String) -> Node2D:
+	var cfg: Dictionary = StreetData.ENEMIES[type]
+	var b := bounds()
+	var x := b.x - 80.0 if side_name == "left" else b.y + 80.0       # 從畫面兩側外進場
+	var m: Node2D = game._new_fighter(1, x, cfg.color, cfg.back)
+	m.max_hp = int(cfg.hp); m.hp = int(cfg.hp)
+	m.combo_cap = false                      # 雜兵不套用連段上限（只套遞減），否則打不死
+	m.out_damage_mul = float(cfg.get("dmg_mul", 1.0))
+	m.opponent = game.player
+	var c = MOB.new(type, self)
+	c.side = -1 if side_name == "left" else 1
+	m.controller = c
+	m.set_meta("mob_type", type)
+	mobs.append(m)
+	game.actors.append(m)
+	spawned += 1
+	return m
+
+func _tick_mobs(dt: float) -> void:
+	var p: Node2D = game.player
+	var alive := alive_mobs()
+	# 擊倒計數、死亡淡出與掉落
+	for m in mobs.duplicate():
+		if not is_instance_valid(m): mobs.erase(m); continue
+		if m.ko and not _counted.has(m):
+			_counted[m] = true
+			kills += 1
+			if m.controller: m.controller._release()
+		if m.ko and m.state == "down":
+			var t: float = float(m.get_meta("fade", 0.0)) + dt
+			m.set_meta("fade", t)
+			m.modulate.a = clampf(1.0 - t / StreetData.DEATH_FADE, 0, 1)
+			if t >= StreetData.DEATH_FADE:
+				if randf() < StreetData.DROP_CHANCE: spawn_pickup(m.global_position.x)
+				game.actors.erase(m); mobs.erase(m); _bumped.erase(m); _counted.erase(m)
+				m.queue_free()
+	# 敵人間距（只在地面、都能行動時互推，不疊成一團）
+	for i in alive.size():
+		for j in range(i + 1, alive.size()):
+			var a: Node2D = alive[i]; var c: Node2D = alive[j]
+			if a.state in a.HURT_STATES or c.state in c.HURT_STATES: continue
+			var d: float = c.global_position.x - a.global_position.x
+			if absf(d) < StreetData.ENEMY_SPACING and absf(a.global_position.y - c.global_position.y) < 100:
+				var s := signf(d) if d != 0 else 1.0
+				var push := (StreetData.ENEMY_SPACING - absf(d)) * 0.25
+				a.position.x -= push * s; c.position.x += push * s
+	# 被擊飛的敵人撞到其他敵人
+	for m in mobs:
+		if not is_instance_valid(m): continue
+		if m.state != "launched":
+			_bumped.erase(m); continue
+		if absf(m.velocity.x) < StreetData.BUMP_SPEED: continue
+		var hit: Array = _bumped.get(m, [])
+		for o in alive:
+			if o == m or o in hit or not o.can_be_hit(): continue
+			if m.hurtbox().intersects(o.hurtbox()):
+				hit.append(o)
+				game.apply_bump(m, o)
+		_bumped[m] = hit
+	# 安全網：敵人不會離開整條街範圍
+	for m in alive:
+		m.position.x = clampf(m.position.x, 20.0, float(layout.end) - 20.0)
+
+# ---------------- 補血物 ----------------
+func spawn_pickup(x: float) -> Node2D:
+	var n := Node2D.new()
+	n.position = Vector2(x, 600)
+	n.z_index = 6
+	n.set_meta("t", 0.0)
+	n.draw.connect(func():
+		var t: float = n.get_meta("t")
+		var y := sin(t * 4.0) * 4.0
+		var c := Color(1, 0.35, 0.4)
+		n.draw_circle(Vector2(-7, -8 + y), 8, c)
+		n.draw_circle(Vector2(7, -8 + y), 8, c)
+		n.draw_colored_polygon(PackedVector2Array([Vector2(-14.5, -5 + y), Vector2(14.5, -5 + y), Vector2(0, 12 + y)]), c)
+		n.draw_arc(Vector2(0, -2 + y), 22, 0, TAU, 24, Color(1, 1, 1, 0.25 + 0.15 * sin(t * 6.0)), 2, true)
+		n.draw_line(Vector2(-4, -6 + y), Vector2(4, -6 + y), Color.WHITE, 2)
+		n.draw_line(Vector2(0, -10 + y), Vector2(0, -2 + y), Color.WHITE, 2))
+	game.add_child(n)
+	pickups.append(n)
+	return n
+
+func _tick_pickups(dt: float) -> void:
+	var p: Node2D = game.player
+	for n in pickups.duplicate():
+		var t: float = float(n.get_meta("t")) + dt
+		n.set_meta("t", t)
+		n.queue_redraw()
+		if t > StreetData.PICKUP_LIFETIME:
+			pickups.erase(n); n.queue_free(); continue
+		if not p.ko and absf(n.position.x - p.global_position.x) < 40 and p.global_position.y > 480:
+			p.hp = mini(p.max_hp, p.hp + StreetData.HEAL_AMOUNT)
+			game.sfx("ui_confirm", 1.3)
+			pickups.erase(n); n.queue_free()
+
+# ---------------- HUD ----------------
+func _draw() -> void:
+	if game == null or game.player == null: return
+	var p: Node2D = game.player
+	# 玩家血條（含白色殘條略化）＋能量
+	var W := 420.0
+	draw_rect(Rect2(36, 16, W, 26), Color(0.06, 0.04, 0.08, 0.92))
+	draw_rect(Rect2(40, 20, (W - 8) * clampf(float(p.hp) / p.max_hp, 0, 1), 18), Color(0.97, 0.97, 1.0))
+	draw_rect(Rect2(36, 16, W, 26), Color(1, 1, 1, 0.75), false, 2)
+	var r: float = clampf(p.meter / Feel.METER_MAX, 0, 1)
+	var mc := Color(1, 0.85, 0.25).lerp(Color.WHITE, 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.014)) if r >= 1.0 else Color(0.35, 0.75, 1.0)
+	draw_rect(Rect2(36, 48, 240, 12), Color(0.06, 0.05, 0.1, 0.9))
+	draw_rect(Rect2(36, 48, 240 * r, 12), mc)
+	draw_rect(Rect2(36, 48, 240, 12), Color(1, 1, 1, 0.6), false, 1.5)
+	draw_string(font, Vector2(40, 82), "PLAYER  %d / %d" % [p.hp, p.max_hp], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.8))
+	# 區段進度
+	var n: int = layout.sections.size()
+	draw_string(font, Vector2(760, 34), "AREA %d / %d" % [mini(section_i + 1, n), n], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
+	for i in n:
+		var cx := 770.0 + i * 26.0
+		var done := i < section_i
+		var cur := i == section_i and state == "locked"
+		draw_circle(Vector2(cx, 54), 8, Color(1, 0.85, 0.3) if done else (Color(1, 0.4, 0.35) if cur else Color(0.06, 0.05, 0.1, 0.9)))
+		draw_arc(Vector2(cx, 54), 8, 0, TAU, 20, Color(1, 1, 1, 0.6), 1.5, true)
+	draw_string(cjk, Vector2(1050, 36), "KO %d" % kills, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 0.85, 0.4))     # Kenney 字型的 K 小字時像 H
+	if state == "locked":
+		var left := alive_mobs().size() + queue.size()
+		draw_string(cjk, Vector2(1050, 62), "ENEMY %d" % left, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1, 0.6, 0.55))
+	if combo >= 2:
+		var a := clampf(combo_t / 0.4, 0, 1)
+		draw_string(font, Vector2(36, 140), "%d HITS" % combo, HORIZONTAL_ALIGNMENT_LEFT, -1, 36, Color(1, 0.88, 0.35, a))
+	if state == "advance" and go_t > 0 and int(go_t * 3) % 2 == 0:
+		draw_string(font, Vector2(1000, 300), "GO", HORIZONTAL_ALIGNMENT_LEFT, -1, 64, Color(1, 0.88, 0.35))
+		draw_colored_polygon(PackedVector2Array([Vector2(1130, 255), Vector2(1190, 280), Vector2(1130, 305)]), Color(1, 0.88, 0.35))
+		draw_rect(Rect2(1090, 270, 42, 20), Color(1, 0.88, 0.35))
+	if state == "stage_clear" or state == "game_over":
+		var txt := "STAGE CLEAR" if state == "stage_clear" else "GAME OVER"
+		var k := clampf(end_t / 0.25, 0, 1)
+		var col := Color(1, 0.88, 0.35, k) if state == "stage_clear" else Color(1, 0.4, 0.35, k)
+		draw_string(font, Vector2(4, 305), txt, HORIZONTAL_ALIGNMENT_CENTER, 1280, 88, Color(0, 0, 0, 0.6 * k))
+		draw_string(font, Vector2(0, 300), txt, HORIZONTAL_ALIGNMENT_CENTER, 1280, 88, col)
+		draw_string(cjk, Vector2(0, 362), "KO %d   BEST COMBO %d" % [kills, best_combo], HORIZONTAL_ALIGNMENT_CENTER, 1280, 26, Color(1, 1, 1, k))

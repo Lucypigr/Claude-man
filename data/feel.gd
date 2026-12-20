@@ -18,6 +18,8 @@ const HIT := {
 	"dash_slash":{"damage": 10, "hitstop": 0.08, "shake": 9.0,  "knockback": Vector2(260, -320), "launch": true, "sparks": 18, "sfx": "hit_heavy"},
 	"super_hit": {"damage": 4, "hitstop": 0.04, "shake": 5.0,  "knockback": Vector2(60, -260),  "launch": true, "sparks": 10, "hang": true, "ignore_limit": true, "meter": 0, "super": true, "sfx": "hit_super"},
 	"super_final":{"damage": 25, "hitstop": 0.20, "shake": 24.0, "knockback": Vector2(1100, -900), "launch": true, "sparks": 40, "meter": 0, "super": true, "sfx": "hit_super_final"},
+	# ---- M06：街頭模式，被擊飛的敵人撞到其他敵人 ----
+	"bump":      {"damage": 4, "hitstop": 0.04, "shake": 4.0, "knockback": Vector2(320, -260), "launch": true, "sparks": 10, "sfx": "hit_light", "meter": 3},
 }
 
 # ---- 連擊取消時間窗（招式內時間，Vector2(開始, 結束)） ----

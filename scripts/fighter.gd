@@ -62,6 +62,8 @@ var max_combo_damage := 0
 var invuln_t := 0.0          # 起身後的額外無敵
 var input_log: Array = []    # 除錯面板：最近的輸入 [{f, keys}]
 var _last_mx := 0.0
+var combo_cap := true        # M06：雜兵不套用單一連段傷害上限
+var out_damage_mul := 1.0    # M06：造成傷害的倍率（雜兵較低；1v1 與玩家都是 1）
 
 # 輸入：scripted=true 時由測試腳本填 test_input
 var scripted := false
@@ -327,7 +329,7 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 ## 連段傷害：依連段第幾下遞減，且整個連段不超過最大血量的 COMBO_DAMAGE_CAP。
 func _combo_damage(base: float) -> int:
 	var dmg := maxi(1, int(round(base * Feel.combo_scale(combo_hits))))
-	var cap := int(round(max_hp * Feel.COMBO_DAMAGE_CAP))
+	var cap := int(round(max_hp * Feel.COMBO_DAMAGE_CAP)) if combo_cap else 999999
 	dmg = clampi(dmg, 0, maxi(0, cap - combo_damage))
 	combo_damage += dmg
 	last_combo_damage = combo_damage

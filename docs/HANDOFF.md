@@ -1,5 +1,5 @@
 # HANDOFF
-- 版本：v1.0.0／M05 平衡、手感、效能與發佈（2026-12-20）；M04 場景、UI 與音效（2026-12-20）；M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
+- 版本：M06 街頭清關模式核心（2026-12-20）；v1.0.0／M05 平衡、手感、效能與發佈（2026-12-20）；M04 場景、UI 與音效（2026-12-20）；M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
 - 結構：data/feel.gd（手感參數）、data/moves.gd（招式資料）、data/poses.gd（骨架/姿勢/繪製）、
   scripts/fighter.gd（角色狀態機，M03 前為 player.gd）、scripts/dummy.gd、scripts/fx.gd、scripts/main.gd（場地/停頓/命中/除錯）
 - 新增招式：poses.gd 加姿勢 → moves.gd 加一筆 → 需要接招就在 feel.gd 的 CANCEL 加時間窗
@@ -23,3 +23,8 @@
 - 執行中可調手感：data/tune.gd（訓練場 F4/DEV 面板）；正式預設值仍在 data/feel.gd，滿意後把數值抄回 feel.gd
 - 發佈 Windows 版：git tag v1.0.0 && git push origin v1.0.0（或在 GitHub 網頁 Releases 建立 tag）→ Actions 自動上傳 zip
 - 已知問題（M05）：普通難度對新手型偏弱（約 25% 勝率）；首次載入 wasm 約 35 MB（gzip 後約 8 MB）
+- M06：街頭模式資料 data/street.gd（新增敵人在 ENEMIES、新增關卡在 STAGES；M07 隨機組合可直接用 sections/waves 結構）
+- 雜兵 AI：scripts/mob_controller.gd；關卡流程/權杖/互撞：scripts/street.gd；main.gd mode = "street"
+- 自動通關測試：godot --headless --fixed-fps 60 --path . -s tests/street_bot.gd -- 6
+- 已知問題（M06）：會防衝撞型蓄力的玩家打起來偏簡單（自動玩家最低剩 86–119/150 血）；敵人可能被打到觸控按鍵後方；
+  Kenney Future 字型小字的 K 像 H（設定頁 BACK）

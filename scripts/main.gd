@@ -54,6 +54,10 @@ var fps_label: Label
 var debug_panel: CanvasLayer
 var perf_us := 0            # 測試/效能：最近一幀邏輯耗時（微秒）
 var _dim_drawn := 0.0
+# ---- M06 ----
+var street_ctl: Node2D
+var arena_bodies: Array = []
+var stage_id := "street1"
 
 func _ready() -> void:
 	_setup_input()
@@ -98,6 +102,10 @@ func _ready() -> void:
 	match_ctl.set_script(load("res://scripts/match.gd"))
 	match_ctl.game = self
 	ui.add_child(match_ctl)
+	street_ctl = Node2D.new()
+	street_ctl.set_script(load("res://scripts/street.gd"))
+	street_ctl.visible = false
+	ui.add_child(street_ctl)
 	flash_rect = ColorRect.new()
 	flash_rect.size = Vector2(1280, 720)
 	flash_rect.color = Color(1, 1, 1, 0)
@@ -166,6 +174,26 @@ func start_versus(diff: String) -> void:
 func start_training() -> void:
 	set_mode("training")
 
+func start_street(sid := "street1") -> void:
+	stage_id = sid
+	set_mode("street")
+
+## 街頭模式結束（過關或血量歸零）：延遲一下再顯示按鈕。
+func on_street_over(cleared: bool) -> void:
+	get_tree().create_timer(1.4, true, true).timeout.connect(func():
+		if mode == "street": menus.show_street_over(cleared))
+
+## 被擊飛的敵人撞到其他敵人：小傷害＋受擊＋火花。
+func apply_bump(src: Node2D, dst: Node2D) -> void:
+	var dir := 1 if dst.global_position.x >= src.global_position.x else -1
+	var prof: Dictionary = Feel.HIT["bump"]
+	dst.take_hit(dir, prof, 1.0)
+	var point: Vector2 = (src.hurtbox().get_center() + dst.hurtbox().get_center()) * 0.5
+	fx.burst(point, dir, int(prof.sparks), 1.0)
+	hitstop = maxf(hitstop, float(prof.hitstop) * Tune.hitstop_mul)
+	add_shake(float(prof.shake) * Tune.shake_mul)
+	sfx(prof.sfx, 0.9)
+
 func pause_game() -> void:
 	if screen != "game" or paused: return
 	paused = true
@@ -184,9 +212,14 @@ func restart_current() -> void:
 	touch.enabled = true
 	menus.show_panel("")
 	if mode == "versus": restart_match()
-	else: set_mode(mode)
+	else: set_mode(mode)      # 訓練場、街頭模式：重新開始
 
 func _clear_actors() -> void:
+	if street_ctl and street_ctl.visible: street_ctl.teardown()
+	for b in arena_bodies: b.collision_layer = 1
+	camera.position = Vector2(640, 360)
+	bg.set_theme("arena")
+	menus.hide_street_over()
 	for a in [player, enemy, dummy]:
 		if a != null and is_instance_valid(a): a.queue_free(); remove_child(a)
 	player = null; enemy = null; dummy = null
@@ -206,7 +239,7 @@ func _setup_input() -> void:
 				ev.physical_keycode = k
 				InputMap.action_add_event(action, ev)
 
-func _add_box(rect: Rect2) -> void:
+func _add_box(rect: Rect2) -> StaticBody2D:
 	var body := StaticBody2D.new()
 	var shape := RectangleShape2D.new()
 	shape.size = rect.size
@@ -216,6 +249,8 @@ func _add_box(rect: Rect2) -> void:
 	body.add_child(cs)
 	body.collision_layer = 1
 	add_child(body)
+	arena_bodies.append(body)
+	return body
 
 func _build_world() -> void:
 	_add_box(Rect2(-200, FLOOR_Y, 1680, 400))           # 地面
@@ -256,6 +291,16 @@ func set_mode(m: String) -> void:
 		actors = [player, enemy]
 		targets = []
 		match_ctl.setup(player, enemy)
+	elif m == "street":
+		for b in arena_bodies: b.collision_layer = 0      # 改用街道自己的地面與牆
+		player.position = Vector2(320, FLOOR_Y)
+		player.collision_mask = 1 | 8                      # 會被區段隱形牆擋住
+		player.opponent = null                             # 多敵人：面向依輸入
+		actors = [player]
+		targets = []
+		street_ctl.setup(self, stage_id)
+		bg.set_theme("street")
+		camera.position = Vector2(640, 360)
 	else:
 		dummy = CharacterBody2D.new()
 		dummy.set_script(load("res://scripts/dummy.gd"))
@@ -267,6 +312,7 @@ func set_mode(m: String) -> void:
 		actors = [player, dummy]
 		targets = [dummy]
 	match_ctl.visible = m == "versus"
+	street_ctl.visible = m == "street"
 
 func cycle_difficulty() -> void:
 	var order := ["easy", "normal", "hard"]
@@ -296,6 +342,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 # ---------------- 主迴圈 ----------------
 func _fighters() -> Array:
+	if mode == "street": return [player] + street_ctl.mobs.filter(func(x): return is_instance_valid(x))
 	return [player, enemy] if enemy != null else [player]
 
 func _process(_dt: float) -> void:
@@ -324,9 +371,15 @@ func _physics_process(dt: float) -> void:
 		# M05：每幀輪流決定雙方誰先行動，避免固定先手造成同時出招時左方占優
 		var order := actors.duplicate()
 		if Engine.get_physics_frames() % 2 == 1: order.reverse()
-		for a in order: a.tick(sdt)
+		for a in order:
+			if is_instance_valid(a): a.tick(sdt)
 		_push_apart()
+		if mode == "street": street_ctl.tick(sdt)
 	if mode == "versus": match_ctl.tick(dt)
+	if mode == "street":
+		var cx: float = street_ctl.camera_x(player.global_position.x)
+		camera.position.x = lerpf(camera.position.x, cx, 1.0 - exp(-8.0 * dt))
+		dim_layer.position.x = camera.position.x - 640.0
 	fx.tick(sdt)
 	shake *= exp(-Feel.SHAKE_DECAY * dt)
 	if shake < 0.3: shake = 0.0
@@ -340,6 +393,7 @@ func _physics_process(dt: float) -> void:
 	if enemy != null: fx_x = (player.global_position.x + enemy.global_position.x) * 0.5
 	elif dummy != null: fx_x = (player.global_position.x + dummy.global_position.x) * 0.5
 	bg.focus_x = lerpf(bg.focus_x, fx_x, 0.08)
+	bg.cam_x = camera.position.x
 	# M05：只重畫有變化的圖層
 	if debug or debug_layer.get_meta("was", false): debug_layer.queue_redraw()
 	debug_layer.set_meta("was", debug)
@@ -353,7 +407,7 @@ func btn_rematch_focus() -> void:
 	menus.btn_rematch.grab_focus.call_deferred()
 
 func _update_info() -> void:
-	if mode == "versus":
+	if mode != "training":
 		info.text = ""
 		return
 	var mv: String = player.move_name if player.state == "attack" else ""
@@ -398,6 +452,9 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 		if not hb.intersects(hurt): continue
 		hit_ids.append(t)
 		var prof: Dictionary = Feel.HIT[hit_name]
+		var odm: float = float(attacker.get("out_damage_mul")) if attacker.get("out_damage_mul") != null else 1.0
+		if odm != 1.0:
+			prof = prof.duplicate(); prof.damage = float(prof.damage) * odm
 		var dir: int = attacker.facing
 		var point := hb.intersection(hurt).get_center()
 		if t.has_method("is_blocking_from") and t.is_blocking_from(dir):
@@ -418,6 +475,8 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 		last_hitstop = float(prof.hitstop) * (1.0 + (mult - 1.0) * 0.5) * Tune.hitstop_mul
 		hitstop = maxf(hitstop, last_hitstop)
 		hitstop_count += 1
+		if mode == "street" and attacker == player: street_ctl.on_player_hit()
+		if mode == "street" and t == player: street_ctl.on_player_hurt()
 		last_shake = float(prof.shake) * mult * Tune.shake_mul
 		add_shake(last_shake)
 		fx.burst(point, dir, int(prof.sparks), 1.0 if not prof.launch else 1.4)

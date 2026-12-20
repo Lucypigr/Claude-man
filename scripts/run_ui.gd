@@ -35,6 +35,7 @@ func setup(g: Node, m: CanvasLayer) -> void:
 	_build_shop()
 	_build_result()
 	_build_owned()
+	_build_rooms()
 
 func _layer(name: String, dim: float) -> Control:
 	var c := Control.new()
@@ -288,6 +289,88 @@ func _draw_owned_row(ci: CanvasItem, r: RunState, center: Vector2, show_lv: bool
 		draw_icon(ci, str(u.get("icon", "")), c, 14.0, Color.WHITE)
 		if show_lv and int(r.upgrades[ids[i]]) > 1:
 			ci.draw_string(font, c + Vector2(12, 26), "x%d" % r.upgrades[ids[i]], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+
+# ---------------- M08 訓練場：測試房 ----------------
+var room_enemy := "guard"
+var room_affix := ""
+var room_ups := {}
+var enemy_btns := {}
+var affix_btn: Button
+var up_btns := {}
+
+func _small(text: String, cb: Callable, w := 200.0, fs := 18) -> Button:
+	var b: Button = menus._btn(text, cb, Vector2(w, 42), fs)
+	b.add_theme_font_override("font", cjk)
+	return b
+
+func _row(v: VBoxContainer, label: String) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 10)
+	if label != "":
+		var l := _cjk_label(label, 18, Color(1, 0.88, 0.4))
+		l.custom_minimum_size = Vector2(150, 0)
+		h.add_child(l)
+	v.add_child(h)
+	return h
+
+func _build_rooms() -> void:
+	var v := _vbox(_layer("rooms", 0.7), "TRAINING")
+	v.add_theme_constant_override("separation", 10)
+	var h0 := _row(v, "")
+	h0.add_child(menus._btn("DUMMY", func(): hide_all(); game.start_training(), Vector2(260, 48), 22, true))
+	h0.add_child(_small("木樁訓練場（除錯面板 F4）", func(): hide_all(); game.start_training(), 300))
+	var hb := _row(v, "BOSS ROOM")
+	for id in BossData.BOSSES:
+		hb.add_child(_small(str(BossData.BOSSES[id].name), func(): _start_room("boss", id), 180))
+	var he := _row(v, "ENEMY ROOM")
+	for id in StreetData.ENEMIES:
+		var b := _small(str(StreetData.ENEMIES[id].name), func(): room_enemy = id; _sync_rooms(), 128, 16)
+		enemy_btns[id] = b
+		he.add_child(b)
+	var ha := _row(v, "")
+	affix_btn = _small("", func(): _cycle_affix(), 260)
+	ha.add_child(affix_btn)
+	ha.add_child(_small("開始（2 名）", func(): _start_room("enemy", room_enemy), 200))
+	v.add_child(_cjk_label("給予強化（點一下 +1 層，滿了歸零）", 16, Color(1, 1, 1, 0.6)))
+	var g := GridContainer.new()
+	g.columns = 5
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 6)
+	var gc := CenterContainer.new()
+	gc.add_child(g)
+	v.add_child(gc)
+	for id in UpgradeData.UPGRADES:
+		var b := _small("", func(): room_ups[id] = (int(room_ups.get(id, 0)) + 1) % (int(UpgradeData.UPGRADES[id].max) + 1); _sync_rooms(), 200, 15)
+		b.custom_minimum_size = Vector2(200, 36); b.size = b.custom_minimum_size
+		up_btns[id] = b
+		g.add_child(b)
+	menus._center(v, menus._btn("BACK", func(): game.sfx("ui_back"); hide_all(); menus.show_panel("main"), Vector2(260, 46), 22))
+	_sync_rooms()
+
+func _cycle_affix() -> void:
+	var keys: Array = [""] + EliteData.AFFIXES.keys()
+	room_affix = keys[(keys.find(room_affix) + 1) % keys.size()]
+	_sync_rooms()
+
+func _sync_rooms() -> void:
+	for id in enemy_btns:
+		enemy_btns[id].modulate = Color(1, 0.9, 0.4) if id == room_enemy else Color(1, 1, 1, 0.75)
+	affix_btn.text = "菁英：" + ("無" if room_affix == "" else str(EliteData.AFFIXES[room_affix].name))
+	for id in up_btns:
+		var n := int(room_ups.get(id, 0))
+		up_btns[id].text = "%s  %d/%d" % [UpgradeData.UPGRADES[id].name, n, UpgradeData.UPGRADES[id].max]
+		up_btns[id].modulate = Color(1, 0.9, 0.4) if n > 0 else Color(1, 1, 1, 0.75)
+
+func _start_room(kind: String, id: String) -> void:
+	hide_all()
+	game.start_room({"kind": kind, "id": id, "affix": room_affix if kind == "enemy" else "", "upgrades": room_ups.duplicate()})
+
+func show_rooms() -> void:
+	hide_all()
+	menus.show_panel("")
+	panels.rooms.visible = true
+	menus._first_button(panels.rooms).grab_focus()
 
 # ---------------- 圖示 ----------------
 ## 程式繪製的強化圖示。s = 大小（半徑）。未知名稱畫菱形，所以新增資料不需要改程式。

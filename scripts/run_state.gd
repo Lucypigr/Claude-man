@@ -19,6 +19,26 @@ var phase := "fight"            # fight / pick / shop / transition / over
 var hp := -1                    # 存檔時的玩家血量（-1 = 滿血）
 var meter := 0.0
 var cleared := false
+var pick_boost := false         # M08：擊敗 Boss 後下一次三選一稀有度提升
+var bonus_picks := 0            # M08：菁英掉落的額外強化選擇
+var sandbox := false            # M08：訓練場測試房（不存檔、不選卡、清空後重來）
+
+## M08：測試房用的一局：kind = "boss" / "enemy"；id = Boss 或敵人種類；affix = 菁英詞綴（""=一般）；
+## upgrades = {強化 id: 層數}。只有一個區段。
+static func new_room(kind: String, id: String, affix := "", ups := {}, count := 2) -> RunState:
+	var r := RunState.new()
+	r.sandbox = true
+	r.seed_value = 0
+	var secs := []
+	if kind == "enemy":
+		var wave := []
+		for i in count: wave.append({"type": id, "side": "right" if i % 2 == 0 else "left", "delay": i * 0.6, "elite": affix})
+		secs.append({"width": 1400, "waves": [wave]})
+	r.plan = [{"name": "TEST ROOM", "hp_mul": 1.0, "dmg_mul": 1.0, "sections": secs, "boss": id if kind == "boss" else "",
+		"boss_hp_mul": 1.0, "elite_chance": 0.0}]
+	for k in ups:
+		if UpgradeData.UPGRADES.has(k): r.upgrades[k] = clampi(int(ups[k]), 0, int(UpgradeData.UPGRADES[k].max))
+	return r
 
 # ---------------- 建立 ----------------
 static func new_run(seed_in: int) -> RunState:
@@ -54,6 +74,11 @@ static func generate_plan(seed_in: int) -> Array:
 	rng.seed = seed_in * 2654435761 + 12345
 	var pool := section_pool()
 	var out := []
+	var intro: Array = RunData.NEW_ENEMIES.duplicate()          # M08：新敵人引入順序
+	for i in range(intro.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = intro[i]; intro[i] = intro[j]; intro[j] = tmp
+	intro.insert(mini(2, intro.size()), RunData.LATE_ENEMIES[0])
 	for k in RunData.STREETS.size():
 		var cfg: Dictionary = RunData.STREETS[k]
 		var cands := pool.filter(func(p): return p.tier >= cfg.tiers.x and p.tier <= cfg.tiers.y)
@@ -69,19 +94,38 @@ static func generate_plan(seed_in: int) -> Array:
 					var tmp = bag[i]; bag[i] = bag[j]; bag[j] = tmp
 			picked.append(bag.pop_back())
 		picked.sort_custom(func(a, b): return a.count < b.count)  # 街內由易到難
+		var allowed: Array = intro.slice(0, int(cfg.get("new_types", 0)))
 		var secs := []
-		for p in picked: secs.append(_mutate_section(p.data, cfg, rng, p.id))
-		out.append({"name": cfg.name, "hp_mul": float(cfg.hp_mul), "dmg_mul": float(cfg.dmg_mul), "sections": secs})
+		for p in picked: secs.append(_mutate_section(p.data, cfg, rng, p.id, allowed))
+		_ensure_types(secs, allowed, rng)
+		out.append({"name": cfg.name, "hp_mul": float(cfg.hp_mul), "dmg_mul": float(cfg.dmg_mul), "sections": secs,
+			"new_types": allowed, "boss": str(cfg.get("boss", "")), "boss_hp_mul": float(cfg.get("boss_hp_mul", 1.0)),
+			"elite_chance": float(cfg.get("elite_chance", 0.0))})
 	return out
 
+## M08：保證這條街允許的每種新敵人至少出現一次（把隨機一名近戰雜兵換掉）。
+static func _ensure_types(secs: Array, allowed: Array, rng: RandomNumberGenerator) -> void:
+	for t in allowed:
+		var found := false
+		var grunts := []
+		for s in secs:
+			for w in s.waves:
+				for e in w:
+					if e.type == t: found = true
+					if e.type == "grunt": grunts.append(e)
+		if not found and not grunts.is_empty():
+			grunts[rng.randi_range(0, grunts.size() - 1)].type = t
+
 ## 區段變化：部分近戰雜兵換成衝撞型、每波追加敵人。
-static func _mutate_section(src: Dictionary, cfg: Dictionary, rng: RandomNumberGenerator, id: String) -> Dictionary:
+static func _mutate_section(src: Dictionary, cfg: Dictionary, rng: RandomNumberGenerator, id: String, allowed: Array = []) -> Dictionary:
 	var waves := []
 	for w in src.waves:
 		var nw := []
 		for e in w:
 			var t: String = e.type
 			if t == "grunt" and rng.randf() < float(cfg.charger_chance) * 0.4: t = "charger"
+			elif t == "grunt" and not allowed.is_empty() and rng.randf() < float(cfg.get("new_rate", 0.0)):
+				t = allowed[rng.randi_range(0, allowed.size() - 1)]
 			nw.append({"type": t, "side": e.side, "delay": float(e.delay)})
 		for i in int(cfg.extra):
 			nw.append({"type": "charger" if rng.randf() < float(cfg.charger_chance) else "grunt",
@@ -95,7 +139,7 @@ func street() -> Dictionary:
 	return plan[mini(street_i, plan.size() - 1)]
 
 func sections_in_street() -> int:
-	return street().sections.size()
+	return street().sections.size() + (1 if street().get("boss", "") != "" else 0)
 
 func is_last_street() -> bool:
 	return street_i >= plan.size() - 1
@@ -103,9 +147,13 @@ func is_last_street() -> bool:
 ## 給 street.gd 用的版面（區段世界座標、敵人倍率）。
 func street_layout() -> Dictionary:
 	var s := street()
-	var lay := StreetData.layout_from(s.name, s.sections)
+	var secs: Array = s.sections.duplicate()
+	if s.get("boss", "") != "": secs.append({"width": BossData.ARENA_WIDTH, "waves": [], "boss": s.boss})
+	var lay := StreetData.layout_from(s.name, secs)
 	lay["hp_mul"] = s.hp_mul
 	lay["dmg_mul"] = s.dmg_mul
+	lay["elite_chance"] = float(s.get("elite_chance", 0.0))
+	lay["boss_hp_mul"] = float(s.get("boss_hp_mul", 1.0))
 	return lay
 
 # ---------------- 強化抽卡 ----------------
@@ -121,17 +169,26 @@ func roll_offer(count := 3) -> Array:
 	rng.seed = seed_value * 1000003 + offer_n * 7919 + 99991
 	offer_n += 1
 	var pool := available()
+	var boost := pick_boost
+	pick_boost = false
+	var w := func(id: String) -> float:
+		var rar: String = UpgradeData.UPGRADES[id].rarity
+		return float(UpgradeData.RARITY[rar].weight) * (float(RunData.BOSS_RARITY_MUL.get(rar, 1.0)) if boost else 1.0)
 	var out := []
 	while out.size() < count and not pool.is_empty():
 		var total := 0.0
-		for id in pool: total += float(UpgradeData.RARITY[UpgradeData.UPGRADES[id].rarity].weight)
+		for id in pool: total += w.call(id)
 		var r := rng.randf() * total
 		var chosen: String = pool[pool.size() - 1]
 		for id in pool:
-			r -= float(UpgradeData.RARITY[UpgradeData.UPGRADES[id].rarity].weight)
+			r -= w.call(id)
 			if r < 0: chosen = id; break
 		out.append(chosen)
 		pool.erase(chosen)
+	if boost and not out.is_empty():          # Boss 獎勵：保證至少一張稀有以上
+		var has_rare := out.any(func(id): return UpgradeData.UPGRADES[id].rarity != "common")
+		var rares := pool.filter(func(id): return UpgradeData.UPGRADES[id].rarity != "common")
+		if not has_rare and not rares.is_empty(): out[out.size() - 1] = rares[rng.randi_range(0, rares.size() - 1)]
 	pending_offer = out
 	return out
 
@@ -181,7 +238,8 @@ func fx_for(trigger: String) -> Array:
 func to_dict() -> Dictionary:
 	return {"v": RunData.SAVE_VERSION, "seed": seed_value, "street_i": street_i, "section_i": section_i,
 		"upgrades": upgrades, "pick_order": pick_order, "money": money, "kills": kills, "best_combo": best_combo,
-		"rerolls": rerolls, "offer_n": offer_n, "pending_offer": pending_offer, "phase": phase, "hp": hp, "meter": meter}
+		"rerolls": rerolls, "offer_n": offer_n, "pending_offer": pending_offer, "phase": phase, "hp": hp, "meter": meter,
+		"pick_boost": pick_boost, "bonus_picks": bonus_picks}
 
 static func from_dict(d: Dictionary) -> RunState:
 	if int(d.get("v", 0)) != RunData.SAVE_VERSION: return null
@@ -195,9 +253,11 @@ static func from_dict(d: Dictionary) -> RunState:
 	r.rerolls = int(d.get("rerolls", 0)); r.offer_n = int(d.get("offer_n", 0))
 	r.pending_offer = Array(d.get("pending_offer", [])).filter(func(id): return UpgradeData.UPGRADES.has(id))
 	r.phase = str(d.get("phase", "fight")); r.hp = int(d.get("hp", -1)); r.meter = float(d.get("meter", 0.0))
+	r.pick_boost = bool(d.get("pick_boost", false)); r.bonus_picks = int(d.get("bonus_picks", 0))
 	return r
 
 func save() -> void:
+	if sandbox: return
 	var f := FileAccess.open(RunData.SAVE_PATH, FileAccess.WRITE)
 	if f == null: return
 	f.store_string(JSON.stringify(to_dict()))

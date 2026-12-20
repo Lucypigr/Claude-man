@@ -62,6 +62,9 @@ var stage_id := "street1"
 var run: RunState = null     # 進行中的肉鴿一局（null = 非肉鴿模式）
 var run_ctl: Node2D
 var run_ui: Control
+# ---- M08 ----
+var ko_slow_t := 0.0
+var room_cfg := {}           # 目前測試房的設定（重來用）
 
 func _ready() -> void:
 	_setup_input()
@@ -216,6 +219,18 @@ func continue_run() -> bool:
 		hold(true); run_ui.show_shop(r)
 	return true
 
+## M08：訓練場測試房。cfg = {kind: "boss"/"enemy", id, affix, upgrades: {id: 層數}, count}
+func start_room(cfg: Dictionary) -> void:
+	room_cfg = cfg.duplicate(true)
+	run = RunState.new_room(str(cfg.kind), str(cfg.id), str(cfg.get("affix", "")), cfg.get("upgrades", {}), int(cfg.get("count", 2)))
+	set_mode("street")
+	var s: Dictionary = street_ctl.layout.sections[0]
+	player.position.x = float(s.x0) + StreetData.LOCK_TRIGGER - 120.0     # 一走就進場
+	camera.position.x = street_ctl.camera_x(player.position.x)
+
+func restart_room() -> void:
+	if not room_cfg.is_empty(): start_room(room_cfg)
+
 ## 局內暫停（選強化卡、商店、過場）：遊戲停止但不開暫停選單。
 func hold(on: bool) -> void:
 	paused = on
@@ -226,6 +241,9 @@ func on_run_section_cleared(last: bool) -> void:
 
 func on_mob_killed(m: Node2D) -> void:
 	if run != null: run_ctl.on_kill(m)
+
+func on_move_spawn(f: Node2D, ev: String) -> void:
+	if mode == "street": street_ctl.on_move_spawn(f, ev)
 
 func on_fighter_event(f: Node2D, ev: String, move_name: String, target: Node2D) -> void:
 	if run != null and mode == "street": run_ctl.on_fighter_event(f, ev, move_name, target)
@@ -281,6 +299,7 @@ func restart_current() -> void:
 	touch.enabled = true
 	menus.show_panel("")
 	if mode == "versus": restart_match()
+	elif mode == "street" and run != null and run.sandbox: restart_room()
 	elif mode == "street" and run != null: start_run(str(run.seed_value))     # 肉鴿：同 seed 重新開始
 	else: set_mode(mode)      # 訓練場、街頭模式：重新開始
 
@@ -451,6 +470,9 @@ func _physics_process(dt: float) -> void:
 		time_scale = minf(time_scale, _slowmo_of(f))
 		if f.state == "attack" and f.move.get("dim", false): want_dim = Feel.SUPER_DIM
 	if mode == "versus": time_scale = minf(time_scale, match_ctl.slowmo())
+	if ko_slow_t > 0:                                   # M08：擊敗 Boss 慢動作
+		ko_slow_t -= dt
+		time_scale = minf(time_scale, BossData.KO_SLOWMO_SCALE)
 	var sdt := dt * time_scale
 	dim = move_toward(dim, want_dim, dt * 4.0)
 	if hitstop > 0:
@@ -540,7 +562,7 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 		var hurt: Rect2 = t.hurtbox()
 		if not hb.intersects(hurt): continue
 		hit_ids.append(t)
-		var prof: Dictionary = Feel.HIT[hit_name]
+		var prof: Dictionary = Moves.hit_profile(hit_name)
 		var odm: float = float(attacker.get("out_damage_mul")) if attacker.get("out_damage_mul") != null else 1.0
 		if attacker.get("mods") != null and mode == "street" and run != null:     # M07：肉鴿強化傷害
 			odm *= run.damage_mul(attacker.hp, attacker.max_hp, street_ctl.combo)
@@ -548,7 +570,7 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 			prof = prof.duplicate(); prof.damage = float(prof.damage) * odm
 		var dir: int = attacker.facing
 		var point := hb.intersection(hurt).get_center()
-		if t.has_method("is_blocking_from") and t.is_blocking_from(dir):
+		if t.has_method("is_blocking_from") and t.is_blocking_from(dir, hit_name):
 			t.take_block(dir, prof, mult, hit_name)
 			block_count += 1
 			hitstop = maxf(hitstop, Feel.GUARD_HITSTOP)
@@ -560,6 +582,7 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 			continue
 		var hang: bool = t.take_hit(dir, prof, mult)
 		attacker.on_hit_confirm(t, prof, hang)
+		if mode == "street" and attacker == player: street_ctl.on_mob_hurt(t)       # M08：菁英反擊等
 		if prof.has("recoil"):
 			var rc: Vector2 = prof.recoil
 			attacker.velocity = Vector2(rc.x * dir, minf(attacker.velocity.y, rc.y))

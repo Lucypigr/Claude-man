@@ -84,6 +84,20 @@ func _init() -> void:
 	await _run_run("M07 存檔與讀檔：重新整理後繼續（含選卡中途）", t_run_save_load)
 	await _run_run("M07 死亡結算：顯示 seed、清除存檔、再來一局", t_run_death)
 	await _run_menu("M07 從主選單開始一局並打完 3 條街通關（選卡、商店、過場、結算）", t_run_full_clear)
+	# ---- M08 ----
+	await _run_menu("M08 路線：第一條街只有基礎雜兵＋1 種新敵人，第三條街 4 種都出現，每條街尾有 Boss", t_m08_plan)
+	await _run_room("M08 防禦型：正面大幅減傷、上挑破防、繞背全傷", t_m08_guard, "enemy", "guard")
+	await _run_room("M08 投擲型：預警後丟出拋物線瓶子，命中扣血，可被攻擊打掉", t_m08_thrower, "enemy", "thrower")
+	await _run_room("M08 快速型：血少、移動快、出手後後跳", t_m08_fast, "enemy", "fast")
+	await _run_room("M08 重型：出招霸體不被打斷、被擊退距離短、體型大", t_m08_heavy, "enemy", "heavy")
+	await _run_room("M08 預警：每種新敵人出手前都有預警", t_m08_telegraph, "enemy", "guard")
+	await _run_room("M08 菁英詞綴：反擊、自爆、加速、召喚、護盾都生效且可被擊敗", t_m08_elites, "enemy", "grunt")
+	await _run_room("M08 Boss 兩階段：登場演出、半血進入第二階段（無敵、加速、演出）", t_m08_boss_phase, "boss", "boss1")
+	await _run_room("M08 Boss 抗擊飛：地面擊飛高度低、空中連段上限後強制落地", t_m08_boss_juggle, "boss", "boss2")
+	await _run_room("M08 召喚上限：Boss 小弟/分身不超過上限且受攻擊權杖限制", t_m08_summon_cap, "boss", "boss1")
+	await _run_room("M08 影子：鏡像 AI 會防禦、必殺前預警、第二階段召喚分身", t_m08_shadow, "boss", "boss3")
+	await _run_run("M08 擊敗 Boss：慢動作與 K.O. 演出，三選一稀有度提升", t_m08_boss_reward)
+	await _run_menu("M08 測試房：訓練場選 Boss/敵人/詞綴/強化直接開打，不存檔，清空後重來", t_m08_rooms)
 	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -809,6 +823,7 @@ func t_menu_flow():
 	await _press_btn(_find_btn("MAIN MENU"))
 	if main.screen != "menu" or main.player != null or m.current_panel() != "main": return "沒有回到主選單"
 	await _press_btn(_find_btn("TRAINING"))
+	await _press_btn(_find_btn("DUMMY"))
 	if main.mode != "training" or main.dummy == null: return "沒有進入訓練場"
 	main.pause_game()
 	await _press_btn(_find_btn("MAIN MENU"))
@@ -818,6 +833,7 @@ func t_menu_flow():
 	if m.current_panel() != "main": return "設定 BACK 沒有回主選單"
 	# 從暫停選單進設定再返回暫停
 	await _press_btn(_find_btn("TRAINING"))
+	await _press_btn(_find_btn("DUMMY"))
 	main.pause_game()
 	await _press_btn(_find_btn("SETTINGS"))
 	await _press_btn(_find_btn("BACK"))
@@ -1702,7 +1718,8 @@ func t_run_save_load():
 	if not main.run_ui.panels.cards.visible or main.run.pending_offer != saved_offer: return "讀檔後沒有回到同一組強化卡"
 	main.run_ui.card_buttons[1].pressed.emit()
 	var picked: String = saved_offer[1]
-	if main.run.stacks(picked) != 1 or main.paused: return "選卡後沒有取得強化或沒有恢復遊戲"
+	await _pick_bonus()
+	if main.run.stacks(picked) < 1 or main.paused: return "選卡後沒有取得強化或沒有恢復遊戲"
 	p = main.player; st = main.street_ctl; p.scripted = true
 	p.hp = 77
 	main.run_ctl.save()
@@ -1714,7 +1731,7 @@ func t_run_save_load():
 	await process_frame
 	if not main.continue_run(): return "讀檔失敗"
 	p = main.player; st = main.street_ctl; p.scripted = true
-	if main.run.stacks(picked) != 1 or main.run.money != money_saved: return "讀檔後強化或金錢不對"
+	if main.run.stacks(picked) < 1 or main.run.money != money_saved: return "讀檔後強化或金錢不對"
 	if main.run.section_i != 1 or st.section_i != 1: return "讀檔後區段不對（%d / %d）" % [main.run.section_i, st.section_i]
 	if p.hp != mini(77, p.max_hp): return "讀檔後血量 %d" % p.hp
 	if p.position.x >= float(st.layout.sections[1].x0): return "讀檔後玩家應在第二區前"
@@ -1763,6 +1780,7 @@ func t_run_full_clear():
 			await step(2)
 			if not main.run_ui.panels.cards.visible: return "街 %d 區 %d 清空後沒有強化卡" % [k + 1, i + 1]
 			main.run_ui.card_buttons[0].pressed.emit(); picks += 1
+			picks += await _pick_bonus()
 			await step(2)
 		if k < main.run.plan.size() - 1:
 			if not main.run_ui.panels.shop.visible: return "第 %d 條街結束沒有商店" % (k + 1)
@@ -1780,4 +1798,455 @@ func t_run_full_clear():
 	if main.run.pick_order.size() != picks: return "強化數量不對"
 	print("    通關：選卡 %d 次、商店 %d 次、過場 %d 次、擊倒 %d" % [picks, shops, transitions, main.run.kills])
 	main.menus._first_button(main.run_ui.panels.result).get_parent().get_parent().get_child(-1)
+	return ""
+
+## M08：菁英掉落的額外三選一會接著出現，全部選第一張。回傳多選了幾次。
+func _pick_bonus() -> int:
+	var n := 0
+	while main.run_ui.panels.cards.visible and n < 10:
+		main.run_ui.card_buttons[0].pressed.emit(); n += 1
+		await process_frame
+	return n
+
+
+# ================= M08 =================
+func _run_room(name: String, f: Callable, kind: String, id: String) -> void:
+	RunState.clear_save()
+	if main: main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	main.start_room({"kind": kind, "id": id, "upgrades": {}, "count": 1})
+	p = main.player; e = null; d = null
+	st = main.street_ctl
+	p.scripted = true
+	var err = await f.call()
+	if err == null or err == "":
+		passed += 1; print("PASS  ", name)
+	else:
+		failed += 1; print("FAIL  ", name, "  -> ", err)
+
+## 在房間裡生成一名不會動的敵人（控制來源拿掉）。
+func _target(type: String, x: float, face := -1, elite := "") -> Node2D:
+	var m: Node2D = st.spawn(type, "right", elite)
+	m.position = Vector2(x, 620); m.facing = face
+	m.controller = null
+	m.collision_mask = 1
+	return m
+
+func _clear_mobs() -> void:
+	for m in st.mobs.duplicate():
+		if is_instance_valid(m): main.actors.erase(m); m.queue_free()
+	st.mobs = []; st.tokens = []
+	st.queue = [{"type": "grunt", "side": "right", "t": 99999.0, "elite": ""}]     # 擋住「區段清空」，避免測試房自動重來
+
+func _enter_room() -> void:
+	p.position.x = float(st.section().x0) + StreetData.LOCK_TRIGGER + 40
+	await step(3)
+
+func t_m08_plan():
+	for sd in [3, 77, 2026, 9001]:
+		var plan := RunState.generate_plan(sd)
+		var types := []
+		for k in plan.size():
+			var seen := {}
+			for sec in plan[k].sections:
+				for w in sec.waves:
+					for en in w: seen[en.type] = true
+			types.append(seen)
+			if plan[k].boss != ["boss1", "boss2", "boss3"][k]: return "第 %d 條街 Boss 錯誤" % (k + 1)
+		var new1: Array = types[0].keys().filter(func(t): return not (t in ["grunt", "charger"]))
+		if new1.size() != 1: return "seed %d 第一條街新敵人 %s（應只有 1 種）" % [sd, str(new1)]
+		if "heavy" in new1: return "重型不應在第一條街出現"
+		for t in ["guard", "thrower", "fast", "heavy"]:
+			if not types[2].has(t): return "seed %d 第三條街缺少 %s" % [sd, t]
+		var r := RunState.new_run(sd)
+		var lay := r.street_layout()
+		if lay.sections[-1].get("boss", "") != "boss1": return "版面最後一區不是 Boss 區"
+		if r.sections_in_street() != plan[0].sections.size() + 1: return "區段數沒有包含 Boss 區"
+	return ""
+
+func t_m08_guard():
+	await _enter_room()
+	await step(10)
+	_clear_mobs()
+	p.position = Vector2(float(st.section().x0) + 400, 620); p.facing = 1
+	var g := _target("guard", p.position.x + 90, -1)
+	await step(3)
+	g.state = "guard"
+	main.hitstop = 0
+	var h0: int = g.hp
+	main.check_hit(p, g.hurtbox(), "light2", [], 1.0)
+	var front: int = h0 - g.hp
+	var base := int(round(Feel.HIT.light2.damage * Feel.combo_scale(1)))
+	if front > int(base * 0.25) or g.blocked_count < 1: return "正面重攻擊應大幅減傷（%d / %d）" % [front, base]
+	await step(20)
+	g.state = "guard"; g.stun_t = 0
+	h0 = g.hp
+	main.check_hit(p, g.hurtbox(), "launcher", [], 1.0)
+	if h0 - g.hp < 5 or g.state != "launched": return "上挑沒有破防（%s，傷害 %d）" % [g.state, h0 - g.hp]
+	await step(150)
+	g.state = "guard"; g.facing = 1; g.stun_t = 0; g.combo_hits = 0; g.combo_damage = 0; g.invuln_t = 0       # 背對玩家
+	h0 = g.hp
+	main.check_hit(p, g.hurtbox(), "light", [], 1.0)
+	if h0 - g.hp < int(round(Feel.HIT.light.damage * Feel.combo_scale(1))): return "繞背攻擊應全傷（%d）" % (h0 - g.hp)
+	# 實際 AI：靠近時會舉防禦
+	_clear_mobs()
+	var ai: Node2D = st.spawn("guard", "right")
+	var guarded := false
+	for i in 600:
+		p.hp = p.max_hp
+		await step()
+		if ai.state == "guard": guarded = true; break
+	if not guarded: return "防禦型 AI 靠近時沒有舉防禦"
+	return ""
+
+func t_m08_thrower():
+	await _enter_room()
+	var m: Node2D = st.alive_mobs()[0]
+	var warned := false
+	var hp0: int = p.hp
+	for i in 900:
+		if m.telegraph_t > 0: warned = true
+		await step()
+		if st.proj_thrown > 0: break
+	if st.proj_thrown == 0: return "投擲型沒有丟瓶子"
+	if not warned: return "丟瓶子前沒有預警"
+	var hit := false
+	for i in 120:
+		await step()
+		if p.hp < hp0: hit = true; break
+	if not hit:
+		# 站在瓶子落點測試命中
+		st.projectiles = []
+		_clear_mobs()
+		var t := _target("thrower", p.position.x + 400, -1)
+		await step(2)
+		st.throw_bottle(t)
+		hp0 = p.hp
+		for i in 120:
+			await step()
+			if p.hp < hp0: hit = true; break
+	if not hit: return "瓶子沒有命中玩家"
+	# 打掉瓶子
+	await step(90)
+	st.projectiles = []
+	p.state = "idle"; p.move = {}; p.facing = 1
+	p.position.y = 620
+	st.projectiles.append({"pos": p.global_position + Vector2(80, -160), "vel": Vector2(-60, 0), "mul": 1.0, "t": 0.0})
+	var d0: int = st.proj_destroyed
+	hp0 = p.hp
+	p.start_move("jab1")
+	await step(14)
+	if st.proj_destroyed <= d0: return "玩家攻擊沒有打掉瓶子"
+	if p.hp < hp0: return "打掉的瓶子仍造成傷害"
+	return ""
+
+func t_m08_fast():
+	await _enter_room()
+	var m: Node2D = st.alive_mobs()[0]
+	if m.max_hp > 25: return "快速型血量 %d 太多" % m.max_hp
+	var vmax := 0.0; var hopped := false; var attacked := false
+	for i in 900:
+		p.hp = p.max_hp
+		await step()
+		if not is_instance_valid(m): break
+		if m.state == "run": vmax = maxf(vmax, absf(m.velocity.x))
+		if m.state == "attack": attacked = true
+		if m.controller.hop_t > 0: hopped = true
+		if attacked and hopped and vmax > 0: break
+	if vmax < Feel.RUN_SPEED * 1.2: return "快速型最高速度 %.0f 不夠快" % vmax
+	if not attacked or not hopped: return "快速型沒有出手後後跳（出手 %s 後跳 %s）" % [attacked, hopped]
+	return ""
+
+func t_m08_heavy():
+	await _enter_room()
+	await step(5)
+	_clear_mobs()
+	p.position = Vector2(float(st.section().x0) + 400, 620); p.facing = 1
+	var h := _target("heavy", p.position.x + 100, -1)
+	await step(3)
+	if h.hurtbox().size.y < 260: return "重型體型沒有放大"
+	h.start_move("e_hammer")
+	await step(8)
+	var t0: float = h.move_t
+	var hp0: int = h.hp
+	main.hitstop = 0
+	main.check_hit(p, h.hurtbox(), "heavy", [], 1.0)
+	main.hitstop = 0
+	await step(2)
+	if h.state != "attack" or h.move_name != "e_hammer" or h.move_t <= t0: return "霸體被打斷（%s）" % h.state
+	if h.hp >= hp0: return "霸體中沒有扣血"
+	await step(80)
+	# 擊退距離：重型 vs 近戰雜兵
+	h.state = "idle"; h.velocity = Vector2.ZERO
+	var g := _target("grunt", p.position.x + 100, -1)
+	await step(2)
+	h.position.x = p.position.x + 100
+	main.check_hit(p, h.hurtbox(), "heavy", [], 1.0)
+	var vh: float = absf(h.velocity.x)
+	h.position.x += 2000
+	main.check_hit(p, g.hurtbox(), "heavy", [], 1.0)
+	var vg: float = absf(g.velocity.x)
+	if vh > vg * 0.6: return "重型擊退沒有比較短（%.0f vs %.0f）" % [vh, vg]
+	return ""
+
+func t_m08_telegraph():
+	for t in ["guard", "thrower", "fast", "heavy"]:
+		_clear_mobs()
+		await step(2)
+		var m: Node2D = st.spawn(t, "right")
+		var last_warn := -999
+		var attacks := 0
+		for i in 1200:
+			p.hp = p.max_hp
+			if m.telegraph_t > 0: last_warn = i
+			var was: String = m.state
+			await step()
+			if not is_instance_valid(m): break
+			if m.state == "attack" and was != "attack" and m.move_name != "":
+				attacks += 1
+				if i - last_warn > 6: return "%s 出手（%s）前沒有預警" % [t, m.move_name]
+			if attacks >= 2: break
+		if attacks == 0: return "%s 20 秒內沒有出手" % t
+	return ""
+
+func _kill_target(m: Node2D, frames := 900) -> bool:
+	for i in frames:
+		p.hp = p.max_hp
+		if not is_instance_valid(m) or m.ko: return true
+		if i % 15 == 0 and m.can_be_hit():
+			m.hp = mini(m.hp, 3)
+			main.check_hit(p, m.hurtbox(), "light", [], 1.0)
+		await step()
+	return not is_instance_valid(m) or m.ko
+
+func t_m08_elites():
+	await _enter_room()
+	await step(5)
+	_clear_mobs()
+	var x0: float = float(st.section().x0) + 500
+	p.position = Vector2(x0, 620); p.facing = 1
+	# 共通：血量、發光
+	var a := _target("grunt", x0 + 90, -1, "haste")
+	if a.max_hp != int(round(StreetData.ENEMIES.grunt.hp * EliteData.ELITE.hp_mul)) or a.glow_color.a <= 0: return "菁英血量/發光錯誤"
+	if absf(a.speed_scale - EliteData.AFFIXES.haste.speed) > 0.01 or a.atk_speed_scale < 1.2: return "加速詞綴沒有生效"
+	if not await _kill_target(a): return "加速菁英打不死"
+	_clear_mobs()
+	# 反擊：被打後（不需權杖）預警並反擊
+	var c: Node2D = st.spawn("grunt", "right", "counter")
+	c.position = Vector2(x0 + 100, 620)
+	c.controller.mode = "hover"
+	await step(2)
+	var countered := false
+	for i in 600:
+		p.hp = p.max_hp
+		if i % 40 == 0 and c.can_be_hit(): main.check_hit(p, c.hurtbox(), "light", [], 1.0); c.hp = maxi(c.hp, 30)
+		await step()
+		if c.controller.counters > 0 and c.telegraph_t > 0: countered = true
+		if countered and c.state == "attack": break
+	if not countered or c.state != "attack": return "反擊詞綴沒有預警後反擊"
+	if not await _kill_target(c): return "反擊菁英打不死"
+	await step(60)
+	_clear_mobs()
+	# 自爆：死亡後預警，時間到才爆炸，範圍內扣血
+	var b := _target("grunt", x0 + 80, -1, "explode")
+	await step(2)
+	if not await _kill_target(b): return "自爆菁英打不死"
+	await step(30)
+	if st.bombs.size() != 1: return "死亡後沒有自爆預警"
+	var hp0: int = p.hp
+	p.invuln_t = 0
+	var exploded := false
+	for i in 120:
+		await step()
+		if st.bombs.is_empty(): exploded = true; break
+	if not exploded or i_lt(hp0, p.hp) == false: return "自爆沒有在預警後爆炸或沒有傷害（血 %d→%d）" % [hp0, p.hp]
+	await step(120)
+	_clear_mobs()
+	# 召喚：定期生成小弟，不超過上限
+	var s := _target("grunt", x0 + 300, -1, "summon")
+	var most := 0
+	for i in 60 * 20:
+		p.hp = p.max_hp
+		await step()
+		most = maxi(most, st.boss_minions(s).size())
+	if most < 1: return "召喚詞綴沒有生成小弟"
+	if most > int(EliteData.AFFIXES.summon.max): return "召喚數 %d 超過上限" % most
+	if not await _kill_target(s): return "召喚菁英打不死"
+	_clear_mobs()
+	# 護盾：週期性無敵，結束後可被打
+	var sh := _target("grunt", x0 + 100, -1, "shield")
+	var on := false; var off_after := false
+	for i in 60 * 12:
+		p.hp = p.max_hp
+		await step()
+		if sh.shield_t > 0 and not sh.can_be_hit(): on = true
+		if on and sh.shield_t <= 0 and sh.can_be_hit(): off_after = true; break
+	if not on or not off_after: return "護盾詞綴沒有週期性無敵（開 %s 關 %s）" % [on, off_after]
+	if not await _kill_target(sh): return "護盾菁英打不死"
+	return ""
+
+func i_lt(a: int, b: int) -> bool:
+	return b < a
+
+func t_m08_boss_phase():
+	for id in BossData.BOSSES:
+		main.start_room({"kind": "boss", "id": id, "upgrades": {}})
+		p = main.player; st = main.street_ctl; p.scripted = true
+		await _enter_room()
+		var b: Node2D = st.boss
+		if b == null: return "%s 沒有登場" % id
+		if p.input_enabled or st.banner != BossData.BOSSES[id].name: return "%s 登場演出時玩家仍可操作或沒有名稱" % id
+		await step(int(BossData.INTRO_TIME * 60) + 5)
+		if not p.input_enabled: return "登場演出結束沒有恢復操作"
+		var sp: float = b.speed_scale
+		b.hp = b.max_hp / 2 + 3
+		b.invuln_t = 0; b.armor_t = 0
+		main.check_hit(p, b.hurtbox(), "light", [], 1.0)
+		await step(2)
+		if b.controller.phase != 2: return "%s 半血沒有進入第二階段（%d/%d）" % [id, b.hp, b.max_hp]
+		if b.invuln_t <= 0.5 or b.speed_scale <= sp or st.banner != "PHASE 2": return "%s 第二階段演出/加速錯誤" % id
+	return ""
+
+func t_m08_boss_juggle():
+	await _enter_room()
+	await step(int(BossData.INTRO_TIME * 60) + 5)
+	var b: Node2D = st.boss
+	b.controller.mode = "intro"; b.controller.mode_t = 999          # 不讓 Boss 行動
+	b.position.x = p.position.x + 100; b.facing = -1; p.facing = 1
+	await step(5)
+	main.check_hit(p, b.hurtbox(), "launcher", [], 1.0)
+	if b.velocity.y < -700: return "Boss 被上挑得太高（%.0f）" % b.velocity.y
+	# 空中連段上限
+	b.state = "launched"; b.position.y = 300; b.velocity = Vector2.ZERO; b.juggle_hits = 0; b.invuln_t = 0
+	var landed_hits := 0
+	for i in 12:
+		if b.can_be_hit():
+			b.take_hit(1, Feel.HIT.air_light, 1.0); landed_hits += 1
+	if landed_hits > int(b.juggle_cap) + 1: return "空中被連打 %d 下（上限 %d）" % [landed_hits, b.juggle_cap]
+	if b.velocity.y < 500: return "超過上限沒有強制落地"
+	# 地面上一直被打會進入短暫霸體
+	await step(120)
+	b.state = "idle"; b.invuln_t = 0; b.armor_t = 0; b.combo_hits = 0
+	var armored := false
+	for i in 12:
+		if b.can_be_hit(): b.take_hit(1, Feel.HIT.light, 1.0)
+		if b.armor_t > 0: armored = true; break
+		b.state = "hurt"
+	if not armored: return "連續被打沒有進入霸體"
+	return ""
+
+func t_m08_summon_cap():
+	await _enter_room()
+	await step(int(BossData.INTRO_TIME * 60) + 5)
+	var b: Node2D = st.boss
+	for i in 6: st.on_move_spawn(b, "summon")
+	if st.boss_minions(b).size() > BossData.MINION_CAP: return "小弟 %d 超過上限" % st.boss_minions(b).size()
+	if st.boss_minions(b).size() < 2: return "叫小弟沒有生成"
+	var max_tok := 0
+	for i in 600:
+		p.hp = p.max_hp
+		await step()
+		max_tok = maxi(max_tok, st.tokens.size())
+	if max_tok > StreetData.MAX_ATTACKERS: return "小弟拿到的權杖 %d 超過上限" % max_tok
+	if b in st.tokens or b.controller in st.tokens: return "Boss 不應使用權杖"
+	return ""
+
+func t_m08_shadow():
+	await _enter_room()
+	await step(int(BossData.INTRO_TIME * 60) + 5)
+	var b: Node2D = st.boss
+	if b.controller.inner == null: return "影子沒有使用鏡像 AI"
+	var guarded := false; var super_warned := false
+	for i in 60 * 40:
+		p.hp = p.max_hp
+		if i % 120 == 0: b.meter = b.meter_max()
+		var inp := {}
+		if i % 50 < 12 and absf(b.position.x - p.position.x) < 160: inp = {"light": true}
+		elif absf(b.position.x - p.position.x) > 140: inp = {"right": b.position.x > p.position.x, "left": b.position.x < p.position.x}
+		await step(1, inp)
+		if b.state == "guard": guarded = true
+		if b.controller.log_moves.get("super", 0) > 0 and b.controller.warns > 0: super_warned = true
+		if guarded and super_warned: break
+	if not guarded: return "影子沒有防禦"
+	if not super_warned: return "影子沒有使用（預警後的）必殺"
+	b.hp = b.max_hp / 2 - 1
+	b.controller._check_phase()
+	b.controller.clone_t = 0
+	for i in 10: await step()
+	for i in 3: st.spawn_clones(b)
+	var n: int = st.boss_minions(b).size()
+	if n < 1 or n > BossData.MINION_CAP: return "第二階段分身數 %d" % n
+	return ""
+
+func t_m08_boss_reward():
+	# 直接走到第一條街的 Boss 區
+	st.section_i = st.layout.sections.size() - 1
+	main.run.section_i = st.section_i
+	await _enter_section()
+	var b: Node2D = st.boss
+	if b == null: return "Boss 區沒有 Boss"
+	await step(int(BossData.INTRO_TIME * 60) + 5)
+	b.hp = 1; b.invuln_t = 0; b.armor_t = 0
+	main.check_hit(p, b.hurtbox(), "light", [], 1.0)
+	var ko := await wait_until(func(): return st.banner == "K.O.", 60)
+	await step(2)
+	if not ko or main.ko_slow_t <= 0: return "擊敗 Boss 沒有慢動作或 K.O. 演出"
+	if main.time_scale > BossData.KO_SLOWMO_SCALE + 0.01: return "沒有慢動作（%.2f，ko_slow_t %.2f，paused %s，screen %s）" % [main.time_scale, main.ko_slow_t, main.paused, main.screen]
+	var ok := await wait_until(func(): return main.run_ui.panels.cards.visible, 600)
+	if not ok: return "擊敗 Boss 後沒有強化三選一"
+	var offer: Array = main.run.pending_offer
+	if not offer.any(func(id): return UpgradeData.UPGRADES[id].rarity != "common"): return "Boss 獎勵沒有稀有以上的卡：%s" % str(offer)
+	if main.run.pick_boost: return "稀有度提升沒有用掉"
+	# 大量抽樣：提升後傳說機率明顯較高
+	var r := RunState.new_run(4)
+	var leg := [0, 0]
+	for mode in 2:
+		for i in 4000:
+			r.pick_boost = mode == 1
+			for id in r.roll_offer(): if UpgradeData.UPGRADES[id].rarity == "legend": leg[mode] += 1
+	if leg[1] < leg[0] * 2: return "稀有度提升效果不明顯（傳說 %d → %d）" % [leg[0], leg[1]]
+	print("    傳說卡出現次數：一般 %d、Boss 獎勵 %d（各 4000 次抽卡）" % [leg[0], leg[1]])
+	return ""
+
+func t_m08_rooms():
+	RunState.clear_save()
+	var tbtn: Button = null
+	for b in main.menus.panels.main.find_children("*", "Button", true, false):
+		if b.text == "TRAINING": tbtn = b
+	tbtn.pressed.emit()
+	if not main.run_ui.panels.rooms.visible: return "TRAINING 沒有開啟測試房選單"
+	main.run_ui.up_btns.power.pressed.emit(); main.run_ui.up_btns.power.pressed.emit()
+	main.run_ui.up_btns.slam_quake.pressed.emit()
+	var boss_btn: Button = null
+	for b in main.run_ui.panels.rooms.find_children("*", "Button", true, false):
+		if b.text == BossData.BOSSES.boss2.name: boss_btn = b
+	boss_btn.pressed.emit()
+	await process_frame
+	p = main.player; st = main.street_ctl; p.scripted = true
+	if main.run == null or not main.run.sandbox: return "沒有進入測試房"
+	if main.run.stacks("power") != 2 or main.run.stacks("slam_quake") != 1 or p.mods == null: return "測試房強化沒有套用"
+	await step(30, {"right": true})
+	if st.boss == null or st.boss_id != "boss2": return "走進去沒有出現指定的 Boss"
+	if RunState.has_save(): return "測試房不應存檔"
+	# 敵人房 + 菁英詞綴
+	main.go_menu()
+	main.run_ui.show_rooms()
+	main.run_ui.room_enemy = "heavy"
+	while main.run_ui.room_affix != "shield": main.run_ui._cycle_affix()
+	main.run_ui._start_room("enemy", main.run_ui.room_enemy)
+	await process_frame
+	p = main.player; st = main.street_ctl; p.scripted = true
+	await step(20, {"right": true})
+	var ms: Array = st.alive_mobs()
+	await step(60)
+	ms = st.alive_mobs()
+	if ms.is_empty() or ms[0].get_meta("mob_type") != "heavy" or ms[0].get_meta("affix", "") != "shield": return "敵人房沒有生成指定敵人與詞綴"
+	# 清空後自動重來
+	var ok := await _clear_section()
+	if not ok: return "敵人房沒有清空"
+	p = null           # 重來時玩家會重建
+	var again := await wait_until(func(): return main.street_ctl.state == "advance" and main.street_ctl.section_i == 0, 300)
+	if not again: return "清空後沒有重新開始"
 	return ""

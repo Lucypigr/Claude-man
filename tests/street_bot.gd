@@ -25,7 +25,8 @@ class Bot:
 		for m in mobs:
 			if absf(m.global_position.x - x) < 220: close += 1
 			if m.state == "attack" and absf(m.global_position.x - x) < 260 and m.move_t < 0.12: threat = true
-			if m.charging and absf(m.global_position.x - x) < 520: threat = true      # 看到蓄力光圈就防
+			if m.charging and absf(m.global_position.x - x) < 380: threat = true      # 看到蓄力光圈就防
+			if m.telegraph_t > 0 and m.telegraph_t < 0.3 and absf(m.global_position.x - x) < 700: threat = true   # M08：看到預警「!」就防
 		guard_t -= dt
 		if f.state == "attack":
 			var w = Feel.CANCEL.get(f.move_name)
@@ -42,8 +43,10 @@ class Bot:
 			return out
 		if absf(dx) > 95:
 			out = {"left": dx < 0, "right": dx > 0}
+			if absf(dx) > 260 and (dx > 0) == (f.facing > 0) and randf() < 0.04: out["dash"] = true    # M08：衝刺追上會拉開距離的敵人
 		else:
 			if (dx > 0) != (f.facing > 0): out = {"left": dx < 0, "right": dx > 0}   # 先轉向
+			elif near.state == "guard": out = {"light": true, "up": true}         # M08：防禦中的敵人用上挑破防
 			else: out["light"] = true
 		return out
 

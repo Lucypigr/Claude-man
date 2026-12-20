@@ -112,7 +112,7 @@ const DATA := {
 
 ## 取得招式資料，並把單段招式整理成 hits 陣列。
 static func get_move(name: String) -> Dictionary:
-	var m: Dictionary = DATA.get(name, {}).duplicate()
+	var m: Dictionary = DATA.get(name, EnemyMoves.DATA.get(name, {})).duplicate()     # M08：敵人/Boss 招式在 EnemyMoves
 	if m.is_empty(): return m
 	if not m.has("hits"):
 		m["hits"] = [{"active": m.active, "hitbox": m.hitbox, "hit": m.hit}]
@@ -121,3 +121,7 @@ static func get_move(name: String) -> Dictionary:
 		a.x = minf(a.x, h.active.x); a.y = maxf(a.y, h.active.y)
 	m["active"] = a      # 整招的判定涵蓋範圍（拖尾、殘影用）
 	return m
+
+## M08：命中手感（玩家用 Feel.HIT，敵人/Boss 專用的在 EnemyMoves.HIT）。
+static func hit_profile(hit_name: String) -> Dictionary:
+	return Feel.HIT[hit_name] if Feel.HIT.has(hit_name) else EnemyMoves.HIT[hit_name]

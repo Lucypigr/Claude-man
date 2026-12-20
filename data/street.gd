@@ -31,7 +31,34 @@ const ENEMIES := {
 		"moves": ["heavy"], "speed_mul": 0.65, "dmg_mul": 0.3,
 		"ai": {"style": "charger", "reaction": 0.35, "hover": Vector2(300, 420), "combo": 0.0, "cooldown": Vector2(1.6, 2.6), "charge": Vector2(0.35, 0.6), "reach": 380.0},
 	},
+	# ================= M08 新敵人 =================
+	## 共用欄位（都可省略）：scale 體型、prop 配件（scripts/fighter.gd 的 _draw_prop）、speed_scale 移動速度倍率、
+	## armor 出招中霸體、kb_mul 被擊退倍率、guard_breakers 能破防的命中名稱（Feel.HIT 的鍵）、
+	## ai.warn 出手前預警秒數、ai.move 出手用的招式（data/enemy_moves.gd）。
+	"guard": {
+		"name": "防禦型", "hp": 55, "color": Color(0.45, 0.85, 0.55), "back": Color(0.22, 0.48, 0.28),
+		"moves": ["e_shove"], "speed_mul": 0.6, "dmg_mul": 0.6, "prop": "shield",
+		"guard_breakers": ["launcher", "slam", "super_hit", "super_final", "heavy"],
+		"ai": {"style": "guard", "reaction": 0.30, "hover": Vector2(150, 230), "combo": 0.0, "cooldown": Vector2(1.0, 1.8), "reach": 120.0, "warn": 0.35, "move": "e_shove", "guard_range": 420.0},
+	},
+	"thrower": {
+		"name": "投擲型", "hp": 30, "color": Color(1.0, 0.85, 0.3), "back": Color(0.6, 0.48, 0.12),
+		"moves": ["throw"], "speed_mul": 0.7, "dmg_mul": 1.0, "prop": "cap",
+		"ai": {"style": "thrower", "reaction": 0.35, "hover": Vector2(380, 520), "combo": 0.0, "cooldown": Vector2(1.2, 2.0), "reach": 650.0, "warn": 0.40, "move": "throw", "min_dist": 280.0},
+	},
+	"fast": {
+		"name": "快速型", "hp": 22, "color": Color(0.35, 0.9, 1.0), "back": Color(0.15, 0.45, 0.6),
+		"moves": ["e_dart"], "speed_mul": 1.0, "speed_scale": 1.35, "dmg_mul": 0.7, "prop": "bandana",
+		"ai": {"style": "fast", "reaction": 0.22, "hover": Vector2(230, 330), "combo": 0.0, "cooldown": Vector2(0.6, 1.1), "reach": 240.0, "warn": 0.22, "move": "e_dart", "evade": 0.06},
+	},
+	"heavy": {
+		"name": "重型", "hp": 140, "color": Color(0.95, 0.4, 0.45), "back": Color(0.55, 0.18, 0.22),
+		"moves": ["e_hammer"], "speed_mul": 0.5, "dmg_mul": 0.8, "scale": 1.35, "prop": "helmet", "armor": true, "kb_mul": 0.45,
+		"ai": {"style": "heavy", "reaction": 0.40, "hover": Vector2(180, 260), "combo": 0.0, "cooldown": Vector2(1.6, 2.4), "reach": 165.0, "warn": 0.55, "move": "e_hammer"},
+	},
 }
+const PROJECTILE := {"gravity": 1500.0, "flight": 0.85, "size": 22.0, "lead": 0.3}   # 投擲型的瓶子
+const MAX_PROJECTILES := 6
 
 ## 關卡：sections 依序排列；每個區段寬度（≥ 1280，鎖定時相機置中）與波次。
 ## 每個波次是一串敵人：type、side（left/right，從哪側進場）、delay（波次開始後幾秒出現）。
@@ -100,6 +127,8 @@ static func layout_from(stage_name: String, sections: Array) -> Dictionary:
 	var x := START_AREA
 	var secs := []
 	for s in sections:
-		secs.append({"x0": x, "x1": x + float(s.width), "waves": s.waves})
+		var sec := {"x0": x, "x1": x + float(s.width), "waves": s.waves}
+		if s.has("boss"): sec["boss"] = s.boss            # M08：Boss 區
+		secs.append(sec)
 		x += float(s.width) + CORRIDOR
 	return {"name": stage_name, "sections": secs, "end": x - CORRIDOR + 200.0, "hp_mul": 1.0, "dmg_mul": 1.0}

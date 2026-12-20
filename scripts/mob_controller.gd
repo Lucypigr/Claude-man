@@ -21,6 +21,12 @@ var clock := 0.0
 var jitter := 0.0
 var attacks := 0               # 測試用
 var press_t := 0.0             # 按下攻擊鍵後經過的時間（遇到打擊停頓時招式會晚一點才開始）
+# ---- M08 ----
+var counter_pending := false   # 菁英「反擊」：受擊結束後立刻反擊（不需權杖）
+var counters := 0              # 測試用
+var hop_t := 0.0               # 快速型：後跳中
+var guard_flip_t := 0.0        # 防禦型：偶爾放開防禦重新面向玩家
+var warned := 0                # 測試用：預警次數
 
 func _init(t := "grunt", s: Node = null) -> void:
 	type = t
@@ -57,12 +63,23 @@ func get_input(fighter: Node2D, dt: float) -> Dictionary:
 	if opp == null or street == null: return {}
 	var obs := _observe(opp)
 	if f.state in f.HURT_STATES or f.ko:
+		f.telegraph_t = 0.0
+		if mode == "counter": mode = "cooldown"; mode_t = 0.5
 		_release()
 		if mode == "attack": mode = "cooldown"; mode_t = randf_range(ai.cooldown.x, ai.cooldown.y)
 		return {}
 	mode_t -= dt
 	var b: Vector2 = street.bounds()
 	var x: float = f.global_position.x
+	if hop_t > 0:                                     # M08：快速型後跳
+		hop_t -= dt
+		var away := -1 if obs.x > x else 1
+		return {"left": away < 0, "right": away > 0}
+	if counter_pending and mode != "enter" and f.is_on_floor() and f.state != "attack":
+		counter_pending = false
+		mode = "counter"; hold_t = float(street_counter_warn(f)); f.telegraph_t = hold_t
+		counters += 1; warned += 1
+		return {}
 	match mode:
 		"enter":
 			# 從畫面外走進鎖定範圍
@@ -80,6 +97,11 @@ func get_input(fighter: Node2D, dt: float) -> Dictionary:
 				attacks += 1
 				return {}
 			return _hover(obs, b)
+		"counter":
+			hold_t -= dt
+			if hold_t > 0: return {}
+			mode = "cooldown"; mode_t = randf_range(ai.cooldown.x, ai.cooldown.y)
+			return {"move": str(ai.get("move", "e_shove")) if ai.get("move", "") != "throw" else "e_shove"}
 		"attack":
 			token_t += dt
 			if token_t > StreetData.TOKEN_TIMEOUT and f.state != "attack":
@@ -88,7 +110,27 @@ func get_input(fighter: Node2D, dt: float) -> Dictionary:
 	return {}
 
 ## 沒有權杖：站在玩家指定一側的距離帶上游走（左右各分配，達成包夾），不擠成一團。
+func street_counter_warn(_f) -> float:
+	var aff: Dictionary = EliteData.AFFIXES.get(str(_f.get_meta("affix", "")), {})
+	return float(aff.get("warn", 0.2))
+
 func _hover(obs: Dictionary, b: Vector2) -> Dictionary:
+	var dist: float = absf(obs.x - f.global_position.x)
+	match str(ai.style):
+		"guard":                                            # 防禦型：靠近時一直舉防禦，偶爾放開重新面向玩家
+			guard_flip_t -= f.get_physics_process_delta_time()
+			if dist < float(ai.guard_range) and f.is_on_floor():
+				if guard_flip_t <= 0:
+					guard_flip_t = randf_range(1.0, 1.8); return {}
+				if dist > float(ai.hover.y): return _toward(obs.x).merged({"guard": false})
+				return {"guard": true}
+		"thrower":                                          # 投擲型：太近就後退
+			if dist < float(ai.min_dist):
+				return _toward(f.global_position.x + signf(f.global_position.x - obs.x) * 200.0, false)
+		"fast":                                             # 快速型：玩家出招時後跳閃避
+			if obs.atk and dist < 240 and randf() < float(ai.evade) and f.is_on_floor():
+				hop_t = 0.28
+				return {"jump": true}
 	jitter += randf_range(-1, 1) * 4.0
 	jitter = clampf(jitter, -50, 50)
 	var target: float = clampf(obs.x + side * hover_dist + jitter, b.x + 40, b.y - 40)
@@ -100,6 +142,7 @@ func _attack(obs: Dictionary, dt: float) -> Dictionary:
 	var dist: float = absf(obs.x - f.global_position.x)
 	press_t += dt
 	var settled := press_t > 0.25        # 按下後至少等一下才判定「招式已結束」
+	if ai.has("warn"): return _attack_warned(obs, dist, dt, settled)      # M08：新敵人（出手前預警）
 	if ai.style == "melee":
 		if step == 0:
 			if dist > float(ai.reach):
@@ -141,3 +184,29 @@ func _end_attack() -> void:
 	mode_t = randf_range(ai.cooldown.x, ai.cooldown.y)
 	side = -side if randf() < 0.35 else side      # 偶爾換邊，繼續包夾
 	hover_dist = randf_range(ai.hover.x, ai.hover.y)
+
+## M08：新敵人的出手流程：接近到距離 → 預警（閃光＋「!」，站著不動）→ 出招 → 收招（快速型會後跳）。
+func _attack_warned(obs: Dictionary, dist: float, dt: float, settled: bool) -> Dictionary:
+	match step:
+		0:
+			var reach := float(ai.reach)
+			if ai.style == "thrower":
+				if dist < float(ai.min_dist): return _toward(f.global_position.x + signf(f.global_position.x - obs.x) * 200.0, false)
+				if dist > reach: return _toward(obs.x, false)
+			elif dist > reach:
+				return _toward(obs.x, false)
+			if f.state == "attack" or not f.is_on_floor(): return {}
+			var dx: float = obs.x - f.global_position.x
+			if (dx > 0) != (f.facing > 0): return {"left": dx < 0, "right": dx > 0}      # 先轉向
+			step = 1; hold_t = float(ai.warn); f.telegraph_t = hold_t; warned += 1
+			return {}
+		1:
+			hold_t -= dt
+			if hold_t > 0: return {}
+			step = 2; press_t = 0.0
+			return {"move": str(ai.move)}
+		_:
+			if f.state != "attack" and settled:
+				if ai.style == "fast": hop_t = 0.35
+				_end_attack()
+			return {}

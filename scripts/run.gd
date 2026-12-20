@@ -62,6 +62,9 @@ func save() -> void:
 ## street.gd 在區段清空時呼叫。
 func section_cleared(last: bool) -> void:
 	run.section_i = game.street_ctl.section_i
+	if run.sandbox:                                  # M08：測試房：清空後 1.5 秒重來
+		get_tree().create_timer(1.5, true, true).timeout.connect(func(): if game.run == run: game.restart_room())
+		return
 	_open_pick()
 
 func _open_pick() -> void:
@@ -90,6 +93,10 @@ func reroll() -> void:
 	game.run_ui.show_cards(run.pending_offer, run.rerolls)
 
 func _after_pick() -> void:
+	if run.bonus_picks > 0 and not run.available().is_empty():      # M08：菁英掉落的額外三選一
+		run.bonus_picks -= 1
+		run.pending_offer = []
+		_open_pick(); return
 	if run.section_i >= run.sections_in_street():
 		if run.is_last_street():
 			finish(true); return
@@ -136,6 +143,10 @@ func next_street() -> void:
 ## 死亡或通關：清除存檔並顯示結算。
 func finish(cleared: bool) -> void:
 	if run.phase == "over": return
+	if run.sandbox:
+		run.phase = "over"
+		get_tree().create_timer(1.4, true, true).timeout.connect(func(): if game.run == run: game.restart_room())
+		return
 	snapshot_player()
 	run.cleared = cleared
 	run.phase = "over"
@@ -152,7 +163,10 @@ func on_kill(m: Node2D) -> void:
 	run.kills += 1
 	var t: String = str(m.get_meta("mob_type", "default"))
 	var value := int(RunData.MONEY.get(t, RunData.MONEY.default))
-	coins.append({"pos": m.global_position + Vector2(0, -80), "vel": Vector2(randf_range(-180, 180), -420), "t": 0.0, "value": value})
+	if m.has_meta("elite"):                         # M08：菁英掉較多金錢，並可能多一次強化選擇
+		value = int(round(value * float(EliteData.ELITE.money_mul)))
+		if randf() < float(EliteData.ELITE.bonus_pick_chance): run.bonus_picks += 1
+	if value > 0: coins.append({"pos": m.global_position + Vector2(0, -80), "vel": Vector2(randf_range(-180, 180), -420), "t": 0.0, "value": value})
 	var heal := int(run.stat("kill_heal"))
 	var p: Node2D = game.player
 	if heal > 0 and not p.ko: p.hp = mini(p.max_hp, p.hp + heal)

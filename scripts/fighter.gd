@@ -67,6 +67,24 @@ var out_damage_mul := 1.0    # M06：造成傷害的倍率（雜兵較低；1v1 
 # ---- M07 ----
 var mods = null              # 肉鴿強化修飾器（RunState）；只有街頭肉鴿的玩家有，其他模式為 null
 var move_start_x := 0.0      # 出招時的位置（衝刺斬殘影用）
+# ---- M08：敵人/Boss 用（預設值 = 玩家與 1v1 行為不變） ----
+var telegraph_t := 0.0       # 出手預警（閃光＋「!」）
+var telegraph_color := Color(1, 0.3, 0.2)
+var armor_attack := false    # 出招中霸體（重型、Boss 大招）
+var armor_t := 0.0           # 暫時霸體（Boss 被連打太多下時）
+var kb_scale := 1.0          # 被擊退倍率
+var launch_mul := 1.0        # 地面被擊飛的高度倍率（Boss 抗擊飛）
+var juggle_cap := 999        # 空中最多被打幾下，超過強制落地
+var combo_breaker := 0       # 連續被打幾下後進入短暫霸體（0 = 關閉）
+var speed_scale := 1.0       # 移動速度倍率
+var atk_speed_scale := 1.0   # 出招速度倍率
+var body_scale := 1.0        # 體型（繪製與受擊框）
+var prop := ""               # 配件（帽子、盾牌、棍棒…）
+var glow_color := Color(0, 0, 0, 0)   # 菁英外框發光
+var shield_t := 0.0          # 護盾（無敵）視覺
+var ring_color := Color(0, 0, 0, 0)   # 菁英詞綴顏色（腳下光環）
+var guard_breakers: Array = []        # 能破防的命中名稱
+var armor_hits := 0          # 測試用：霸體中被打的次數
 
 # 輸入：scripted=true 時由測試腳本填 test_input
 var scripted := false
@@ -111,6 +129,7 @@ func capture_input() -> void:
 	_log_input(i)
 	for k in ["jump", "dash", "light", "heavy", "upjump", "super"]:
 		_q[k] = _q.get(k, false) or i.get(k, false)
+	if i.get("move", "") != "": _q["move"] = i.move          # M08：敵人/Boss 指定招式
 	_q["mx"] = float(i.get("right", false)) - float(i.get("left", false))
 	_q["heavy_held"] = i.get("heavy_held", false)
 	aim_up = i.get("up", false)
@@ -130,6 +149,9 @@ func tick(dt: float) -> void:
 	var mx: float = inp.get("mx", 0.0)
 	_last_mx = mx
 	invuln_t -= dt
+	telegraph_t -= dt
+	armor_t -= dt
+	shield_t -= dt
 	if state in HURT_STATES:
 		_tick_hurt(dt)
 		_update_pose(dt)
@@ -166,7 +188,7 @@ func tick(dt: float) -> void:
 				stun_t = 0
 			if state != "guard":
 				var acc := Feel.GROUND_ACCEL if is_on_floor() else Feel.AIR_ACCEL
-				velocity.x = move_toward(velocity.x, mx * Feel.RUN_SPEED * (1.0 + _m("move_speed")), acc * dt)
+				velocity.x = move_toward(velocity.x, mx * Feel.RUN_SPEED * (1.0 + _m("move_speed")) * speed_scale, acc * dt)
 				var jump_now: bool = inp.get("jump", false)
 				if inp.get("upjump", false):
 					if chase_t > 0: jump_now = true
@@ -178,7 +200,9 @@ func tick(dt: float) -> void:
 					pass
 				elif jump_now and is_on_floor():
 					velocity.y = Feel.JUMP_VELOCITY
-				if inp.get("super", false) and meter >= meter_max():
+				if inp.get("move", "") != "" and is_on_floor():
+					start_move(inp.move)
+				elif inp.get("super", false) and meter >= meter_max():
 					start_move("super")
 				elif inp.get("dash", false) and dash_cd <= 0:
 					state = "dash"; dash_t = Feel.DASH_TIME; dash_cd = Feel.DASH_COOLDOWN
@@ -286,7 +310,8 @@ func can_be_hit() -> bool:
 	return state != "down" and state != "getup" and not ko and invuln_t <= 0
 
 ## 攻擊方面向 dir 時，這次攻擊能否被防住：只有地面、正面、防禦中。
-func is_blocking_from(dir: int) -> bool:
+func is_blocking_from(dir: int, hit_name := "") -> bool:
+	if hit_name != "" and hit_name in guard_breakers: return false      # M08：防禦型被上挑/下砸等破防
 	return state == "guard" and is_on_floor() and facing == -dir
 
 func take_block(dir: int, prof: Dictionary, mult: float, hit_name := "") -> void:
@@ -305,6 +330,16 @@ func _cancel_action() -> void:
 
 ## 受擊（與木樁相同介面）。回傳 true 表示觸發空中滯空。
 func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
+	if (armor_attack and state == "attack") or armor_t > 0:       # M08：霸體：照常扣血與閃白，但不中斷、不擊退
+		armor_hits += 1
+		hit_count += 1
+		hp = max(0, hp - maxi(1, int(round(float(prof.damage) * mult * (1.0 + _m("dmg_taken"))))))   # 霸體不累積連段遞減
+		flash = Feel.FLASH_TIME
+		if hp > 0: return false
+		ko = true
+		_cancel_action()
+		_launch(dir, Vector2(350, -550))
+		return false
 	var airborne := state == "launched" or not is_on_floor()
 	if not airborne: juggle_hits = 0
 	juggle_hits += 1
@@ -317,8 +352,16 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 	flash = Feel.FLASH_TIME
 	meter = minf(meter_max(), meter + float(prof.get("meter", Feel.METER_GAIN)) * Feel.METER_GAIN_ON_HURT)
 	if prof.get("slam", false): slam_pending = true
-	var kb: Vector2 = prof.knockback * mult * Tune.kb_mul
+	var kb: Vector2 = prof.knockback * mult * Tune.kb_mul * kb_scale
+	if not airborne and kb.y < 0: kb.y *= launch_mul
 	var can_hang: bool = prof.get("hang", false) and (prof.get("ignore_limit", false) or juggle_hits <= Feel.AIR_JUGGLE_LIMIT)
+	if combo_breaker > 0 and combo_hits >= combo_breaker and hp > 0:
+		armor_t = 1.0; combo_hits = 0                                   # M08：被連打太多下 → 短暫霸體
+	if airborne and juggle_hits > juggle_cap and hp > 0:            # M08：抗空中連段：強制落地
+		state = "launched"; airtime = 0.0; hang_t = 0.0; bounced = true
+		velocity = Vector2(dir * 120.0, 900.0)
+		invuln_t = 0.6                                              # 落地前不能再被打（不能無限連段）
+		return false
 	if hp == 0:
 		ko = true
 		_launch(dir, Vector2(maxf(kb.x, 350), minf(kb.y, -550)))
@@ -444,7 +487,7 @@ func charge_ratio() -> float:
 	return clampf(charge_t / Feel.HEAVY_CHARGE_MAX, 0.0, 1.0)
 
 func _tick_attack(dt: float, inp: Dictionary) -> void:
-	dt *= 1.0 + _m("atk_speed")
+	dt *= (1.0 + _m("atk_speed")) * atk_speed_scale
 	var prev_t := move_t
 	if charging and move_t >= float(move.charge.hold_at):
 		move_t = move.charge.hold_at
@@ -470,6 +513,8 @@ func _tick_attack(dt: float, inp: Dictionary) -> void:
 	if mods != null and not charging:
 		if prev_t < float(move.active.x) and move_t >= float(move.active.x): _event("active")
 		if prev_t <= float(move.active.y) and move_t > float(move.active.y): _event("active_end")
+	for ev in move.get("events", []):            # M08：投擲、召喚等
+		if prev_t < float(ev[0]) and move_t >= float(ev[0]) and game.has_method("on_move_spawn"): game.on_move_spawn(self, ev[1])
 	for h in current_hitboxes():
 		game.check_hit(self, h.rect, h.hit, hit_ids[h.seg], 1.0 + Feel.HEAVY_CHARGE_BONUS * charge_ratio())
 	if not move.is_empty() and prev_t <= float(move.active.y) and move_t > float(move.active.y) and not charging:
@@ -528,7 +573,7 @@ func current_hitbox():
 	return hs[0].rect if hs.size() > 0 else null
 
 func hurtbox() -> Rect2:
-	return Rect2(global_position + Vector2(-24, -200), Vector2(48, 200))
+	return Rect2(global_position + Vector2(-24, -200) * body_scale, Vector2(48, 200) * body_scale)
 
 # ---------------- 姿勢 ----------------
 func _update_pose(dt: float) -> void:
@@ -633,4 +678,57 @@ func _draw() -> void:
 	elif state == "getup" and int(anim_t * 20) % 2 == 0: c.a = 0.5; bc.a = 0.5
 	if state == "guard":
 		draw_arc(Vector2(facing * 30, -120), 70, -PI / 2.6 if facing > 0 else PI - PI / 2.6, (PI / 2.6) if facing > 0 else PI + PI / 2.6, 16, Color(0.5, 0.8, 1.0, 0.35 + (0.4 if stun_t > 0 else 0.0)), 5, true)
-	Poses.draw_stick(self, joints_local(), Vector2.ZERO, c, bc)
+	var j := joints_local()
+	if ring_color.a > 0:
+		var rc := ring_color; rc.a = 0.7
+		draw_set_transform(Vector2(0, -4), 0.0, Vector2(1.0, 0.28))
+		draw_arc(Vector2.ZERO, 46 * body_scale, 0, TAU, 32, rc, 7, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if body_scale != 1.0: draw_set_transform(Vector2.ZERO, 0.0, Vector2(body_scale, body_scale))
+	if glow_color.a > 0:                     # M08：菁英外框發光
+		var g := glow_color; g.a = 0.45 + 0.25 * sin(anim_t * 8.0)
+		Poses.draw_stick(self, j, Vector2.ZERO, g, g, Poses.LINE_W * 2.4)
+	if telegraph_t > 0 and int(anim_t * 24) % 2 == 0:     # M08：出手預警：閃光
+		c = telegraph_color.lerp(Color.WHITE, 0.3); bc = telegraph_color
+	Poses.draw_stick(self, j, Vector2.ZERO, c, bc)
+	if prop != "": _draw_prop(j, c)
+	if body_scale != 1.0: draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if telegraph_t > 0:
+		var hy := -230.0 * body_scale - 20.0
+		draw_circle(Vector2(0, hy), 17, telegraph_color)
+		draw_rect(Rect2(-3, hy - 11, 6, 14), Color.WHITE)
+		draw_circle(Vector2(0, hy + 8), 3, Color.WHITE)
+	if shield_t > 0:
+		draw_arc(Vector2(0, -105 * body_scale), 120 * body_scale, 0, TAU, 40, Color(0.5, 0.85, 1.0, 0.5 + 0.3 * sin(anim_t * 14.0)), 6, true)
+
+## M08：配件（體型縮放後的座標）。
+func _draw_prop(j: Dictionary, c: Color) -> void:
+	var f := float(facing)
+	var head: Vector2 = j.head
+	var R := Poses.HEAD_R
+	match prop:
+		"shield":
+			var hpos: Vector2 = j.hand_f + Vector2(f * 10, 0)
+			draw_rect(Rect2(hpos + Vector2(-7, -55), Vector2(14, 95)), Color(0.75, 0.8, 0.85))
+			draw_rect(Rect2(hpos + Vector2(-7, -55), Vector2(14, 95)), Color(0.3, 0.35, 0.4), false, 3)
+		"cap":
+			draw_arc(head, R + 1, PI, TAU, 16, Color(1, 0.4, 0.2), 8)
+			draw_line(head + Vector2(f * R * 0.2, -R * 0.35), head + Vector2(f * R * 1.6, -R * 0.35), Color(1, 0.4, 0.2), 5)
+			draw_circle(j.hand_b, 7, Color(0.4, 0.85, 0.5))       # 瓶子
+		"bandana":
+			draw_line(head + Vector2(-R, -R * 0.3), head + Vector2(R, -R * 0.3), Color(0.1, 0.2, 0.3), 6)
+			draw_line(head + Vector2(-f * R, -R * 0.3), head + Vector2(-f * R * 2.0, -R * 0.1 + sin(anim_t * 20) * 4), Color(0.1, 0.2, 0.3), 4)
+		"helmet":
+			draw_arc(head, R + 2, PI * 0.95, TAU * 1.02, 18, Color(0.35, 0.35, 0.4), 11)
+		"boss_cap":
+			draw_rect(Rect2(head + Vector2(-R * 1.1, -R * 1.5), Vector2(R * 2.2, R * 0.8)), Color(0.15, 0.12, 0.12))
+			draw_line(head + Vector2(-R * 1.6, -R * 0.75), head + Vector2(R * 1.6, -R * 0.75), Color(0.15, 0.12, 0.12), 5)
+			draw_line(j.neck + Vector2(-14, 4), j.neck + Vector2(14, 4), Color(1, 0.85, 0.3), 5)        # 金項鍊
+		"twin_sticks":
+			for k in ["hand_f", "hand_b"]:
+				var hp2: Vector2 = j[k]
+				var dirv: Vector2 = (hp2 - j["elbow_" + k.substr(5)]).normalized()
+				draw_line(hp2 - dirv * 20, hp2 + dirv * 95, Color(0.55, 0.35, 0.2), 7, true)
+		"shadow":
+			draw_circle(head + Vector2(f * R * 0.35, -2), 3.5, Color(0.8, 0.3, 1.0))
+			draw_circle(head + Vector2(f * R * 0.75, -2), 3.5, Color(0.8, 0.3, 1.0))

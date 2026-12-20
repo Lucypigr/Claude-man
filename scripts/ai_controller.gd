@@ -32,6 +32,9 @@ var want_dash := false
 var stuck_t := 0.0
 var last_x := 0.0
 var _blocks_seen := 0
+var _punish_plan := ""
+var _press_hist: Array = []   # M05：最近看到（有延遲）的對手是否在出招，用來判斷是否被連續壓制
+var pressure := 0.0           # 0~1：對手最近 1.2 秒出招的比例        # M05：防住有破綻的招後，硬直一結束就反擊
 var _punish_ready := false
 var log_modes := {}           # 測試用：各狀態出現次數
 var log_plans := {}
@@ -72,6 +75,11 @@ func get_input(fighter: Node2D, dt: float) -> Dictionary:
 	clock += dt
 	hist.append({"t": clock, "snap": _snap(opp)})
 	var obs := _observe()
+	_press_hist.append(1.0 if (obs.attacking or obs.recovering) else 0.0)
+	if _press_hist.size() > 72: _press_hist.pop_front()
+	pressure = 0.0
+	for v in _press_hist: pressure += v
+	pressure /= maxf(_press_hist.size(), 1)
 	if f.state in f.HURT_STATES:
 		if mode != "hurt": _set_mode("hurt")
 		plan = []
@@ -89,6 +97,11 @@ func get_input(fighter: Node2D, dt: float) -> Dictionary:
 		stuck_t = 0.0
 		_set_mode("approach", 1.0)
 		if absf(obs.x - f.global_position.x) < 120: return {"jump": true, "left": obs.x < f.global_position.x, "right": obs.x > f.global_position.x}
+	_check_block_punish(opp)
+	if _punish_plan != "" and f.stun_t <= 0 and f.state in ["idle", "run", "guard"]:
+		var pp := _punish_plan
+		_punish_plan = ""
+		_start_plan(pp)
 	if mode == "combo":
 		return _run_combo(dt, obs)
 	think_t -= dt
@@ -113,6 +126,18 @@ func _wakeup(obs: Dictionary) -> void:
 		if randf() < float(p.aggro) * 0.5: _start_plan(_pick_plan({"poke": 1.5, "jabs": 1.5, "launch": 0.6})); return
 	_set_mode("space", 0.2)
 
+## 剛防住一招：依對手這招還要多久才能動、自己的防禦硬直與最快招式出招，判斷是否有確實反擊的破綻。
+func _check_block_punish(opp: Node2D) -> void:
+	if f.blocked_count <= _blocks_seen: return
+	_blocks_seen = f.blocked_count
+	_punish_ready = true
+	if opp.state != "attack" or opp.move.is_empty(): return
+	var remain: float = float(opp.move.end) - opp.move_t
+	var fastest: float = float(Moves.get_move("jab1").hits[0].active.x)
+	if remain - f.stun_t > fastest + 0.02 and randf() < float(p.aggro) * (0.6 + 0.4 * float(p.combo)):
+		var gap: float = remain - f.stun_t
+		_punish_plan = "launch" if gap > 0.16 and randf() < float(p.combo) else "jabs"
+
 func _dir_to(x: float) -> int:
 	return 1 if x > f.global_position.x else -1
 
@@ -124,6 +149,13 @@ func _decide(obs: Dictionary) -> void:
 	if obs.attacking and dist < 240 and f.is_on_floor() and randf() < float(p.guard):
 		_set_mode("guard", randf_range(0.3, 0.55))
 		return
+	# 被連續壓制（對手一直在出招）且靠近：像人一樣「預先」按住防禦，而不是看到才擋
+	if pressure > 0.30 and dist < 200 and f.is_on_floor() and randf() < float(p.guard) * 0.9:
+		_set_mode("guard", randf_range(0.45, 0.8))
+		return
+	# 對手猛攻但還在中距離：用出招快、距離長的衝刺斬切入，不直接走進對方拳頭
+	if pressure > 0.30 and dist > 150 and dist < 300 and randf() < float(p.aggro) * float(p.combo):
+		_start_plan("slash"); return
 	if f.meter >= Feel.METER_MAX and dist < 170 and randf() < float(p.super):
 		_start_plan("super"); return
 	if obs.recovering and dist < 150 and randf() < float(p.aggro):
@@ -252,10 +284,7 @@ func _run_mode(dt: float, obs: Dictionary) -> Dictionary:
 			return {}
 		"guard":
 			# 防住後，對手收招（不在出招中）且在身邊 → 反擊
-			if f.blocked_count > _blocks_seen:
-				_blocks_seen = f.blocked_count
-				_punish_ready = true
-			if _punish_ready and f.stun_t <= 0 and (obs.recovering or not obs.attacking) and dist < 150:
+			if (_punish_ready or pressure > 0.30) and f.stun_t <= 0 and (obs.recovering or not obs.attacking) and dist < 150:
 				_punish_ready = false
 				if randf() < float(p.aggro):
 					_start_plan(_pick_plan({"jabs": 2.0 * float(p.combo), "poke": 1.0, "launch": 1.2 * float(p.combo), "heavy": 0.4}))

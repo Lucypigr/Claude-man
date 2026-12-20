@@ -30,7 +30,7 @@ const CANCEL := {
 	"air3": Vector2(0.14, 0.36),     # 只能接下砸
 }
 ## 輸入緩衝：時間窗開啟前多久按下仍算數。設 0 = 必須嚴格在時間窗內按。
-const INPUT_BUFFER := 0.08
+const INPUT_BUFFER := 0.13       # M05：約 8 影格（原 0.08）
 
 # ---- 重攻擊蓄力 ----
 const HEAVY_CHARGE_MAX := 0.6      # 最長蓄力時間
@@ -46,7 +46,7 @@ const RUN_SPEED := 430.0
 const GROUND_ACCEL := 4200.0
 const AIR_ACCEL := 2200.0
 const JUMP_VELOCITY := -860.0
-const LAND_TIME := 0.09
+const LAND_TIME := 0.06           # M05：落地姿勢縮短（原 0.09；落地不鎖操作）
 const DASH_SPEED := 1200.0
 const DASH_TIME := 0.15
 const DASH_COOLDOWN := 0.35
@@ -72,8 +72,8 @@ const CHASE_MAX_VELOCITY := -1350.0
 const CHASE_HOMING_TIME := 0.35    # 追擊時水平方向約幾秒追上目標
 
 # ---- 空中滯空與上限 ----
-const AIR_HANG_TIME := 0.32        # 空中命中後的滯空時間（雙方）
-const AIR_HANG_GRAVITY := 0.12     # 滯空時的重力倍率
+const AIR_HANG_TIME := 0.26        # 空中命中後的滯空時間（雙方）。M05：0.32→0.26 減少飄浮感
+const AIR_HANG_GRAVITY := 0.20     # 滯空時的重力倍率。M05：0.12→0.20
 const AIR_HANG_POP := -90.0        # 滯空開始時給的微小上升速度
 const AIR_JUGGLE_LIMIT := 7        # 同一次滯空最多被打幾下仍有滯空效果，超過就正常掉落
 const JUGGLE_DROP_SPEED := 350.0   # 超過上限後的最低下墜速度
@@ -122,7 +122,30 @@ const KO_SLOWMO_TIME := 1.1        # KO 慢動作持續（實際秒數）
 ## combo：連段每一段繼續接下去的機率；mistake：決策失誤（發呆/揮空）機率；aggro：主動進攻傾向；
 ## super：能量滿且距離合適時放必殺的機率；evade：近身時後跳/衝刺閃避機率；chase：上挑命中後追擊的機率。
 const AI := {
-	"easy":   {"reaction": 0.50, "think": 0.38, "guard": 0.12, "combo": 0.30, "mistake": 0.30, "aggro": 0.40, "super": 0.25, "evade": 0.05, "chase": 0.3},
+	"easy":   {"reaction": 0.50, "think": 0.38, "guard": 0.12, "combo": 0.30, "mistake": 0.30, "aggro": 0.50, "super": 0.25, "evade": 0.05, "chase": 0.3},
 	"normal": {"reaction": 0.20, "think": 0.18, "guard": 0.66, "combo": 0.80, "mistake": 0.06, "aggro": 0.72, "super": 0.65, "evade": 0.14, "chase": 0.75},
-	"hard":   {"reaction": 0.15, "think": 0.13, "guard": 0.75, "combo": 0.93, "mistake": 0.03, "aggro": 0.80, "super": 0.95, "evade": 0.20, "chase": 0.95},
+	"hard":   {"reaction": 0.15, "think": 0.13, "guard": 0.82, "combo": 0.93, "mistake": 0.03, "aggro": 0.85, "super": 0.95, "evade": 0.20, "chase": 0.95},
 }
+
+# ================= M05：平衡與手感 =================
+# ---- 連段傷害遞減與上限 ----
+const COMBO_SCALE_START := 3        # 連段第幾下開始遞減
+const COMBO_SCALE_STEP := 0.10      # 之後每多一下傷害倍率再減多少
+const COMBO_SCALE_MIN := 0.30       # 最低倍率
+const COMBO_DAMAGE_CAP := 0.40      # 單一連段傷害上限（佔最大血量比例，含必殺）
+## 回傳第 n 下（從 1 起算）的傷害倍率。
+static func combo_scale(n: int) -> float:
+	if n < COMBO_SCALE_START: return 1.0
+	return maxf(COMBO_SCALE_MIN, 1.0 - COMBO_SCALE_STEP * float(n - COMBO_SCALE_START + 1))
+
+# ---- 防禦硬直（依招式；沒列的用 GUARD_STUN） ----
+## 目標：輕攻擊被防約 -2～-4 影格（大致安全），重攻擊、上挑、衝刺斬、必殺被防有明確破綻。
+const BLOCKSTUN := {
+	"light": 0.24, "light2": 0.24, "finisher": 0.18, "launcher": 0.14, "heavy": 0.12,
+	"dash_slash": 0.12, "slam": 0.16, "super_hit": 0.20, "super_final": 0.10,
+}
+# ---- 起身 ----
+const WAKEUP_INVULN := 0.12         # 起身完成後額外的無敵時間，避免被貼身壓制
+# ---- 手感 ----
+const FALL_GRAVITY_MUL := 1.2       # 角色下落時的重力倍率（較俐落，減少飄浮感）
+const TURN_ON_CANCEL := true        # 連段取消時立即轉向對手（減少轉向延遲）

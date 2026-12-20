@@ -21,6 +21,10 @@ var hang_t := 0.0
 var juggle_hits := 0       # 這次離地後被打的次數（空中連段上限用）
 var slam_pending := false
 var slam_bounces := 0      # 測試用
+var combo_hits := 0        # M05：連段計數與傷害（訓練場顯示，遞減規則同角色）
+var combo_damage := 0
+var max_combo_damage := 0
+var max_hp := Feel.DUMMY_HP
 
 func _ready() -> void:
 	var shape := RectangleShape2D.new()
@@ -42,9 +46,16 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 	if not airborne: juggle_hits = 0
 	juggle_hits += 1
 	hit_count += 1
-	hp = max(0, hp - int(round(float(prof.damage) * mult)))
+	if state in ["idle", "returning", "wait", "down"]:
+		combo_hits = 0; combo_damage = 0
+	combo_hits += 1
+	var dmg := maxi(1, int(round(float(prof.damage) * mult * Feel.combo_scale(combo_hits))))
+	dmg = clampi(dmg, 0, maxi(0, int(round(max_hp * Feel.COMBO_DAMAGE_CAP)) - combo_damage))
+	combo_damage += dmg
+	max_combo_damage = maxi(max_combo_damage, combo_damage)
+	hp = max(0, hp - dmg)
 	flash = Feel.FLASH_TIME
-	var kb: Vector2 = prof.knockback * mult
+	var kb: Vector2 = prof.knockback * mult * Tune.kb_mul
 	if prof.get("slam", false):
 		slam_pending = true
 	var can_hang: bool = prof.get("hang", false) and (prof.get("ignore_limit", false) or juggle_hits <= Feel.AIR_JUGGLE_LIMIT)
@@ -53,7 +64,7 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 		state = "launched"
 		velocity.x = dir * kb.x
 		if can_hang:
-			hang_t = Feel.AIR_HANG_TIME
+			hang_t = Tune.hang_time
 			velocity.y = kb.y
 		else:
 			hang_t = 0.0
@@ -61,7 +72,7 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 		rot_v = dir * 300.0
 		return can_hang
 	if prof.launch or hp == 0:
-		if can_hang: hang_t = Feel.AIR_HANG_TIME
+		if can_hang: hang_t = Tune.hang_time
 		elif prof.get("hang", false):
 			hang_t = 0.0
 		state = "launched"
@@ -112,7 +123,7 @@ func tick(dt: float) -> void:
 		"idle":
 			velocity.x = 0
 			if absf(home_x - position.x) > 4.0: state = "returning"
-	velocity.y += Feel.GRAVITY * dt * (Feel.AIR_HANG_GRAVITY if hang_t > 0 else 1.0)
+	velocity.y += Tune.gravity * dt * (Tune.hang_gravity if hang_t > 0 else 1.0)
 	hang_t -= dt
 	var ts: float = game.time_scale if game else 1.0
 	velocity *= ts

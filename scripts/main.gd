@@ -48,6 +48,12 @@ var bg: Node2D
 var menus: CanvasLayer
 var flash_rect: ColorRect
 var flash := 0.0
+# ---- M05 ----
+var effects_high := true
+var fps_label: Label
+var debug_panel: CanvasLayer
+var perf_us := 0            # 測試/效能：最近一幀邏輯耗時（微秒）
+var _dim_drawn := 0.0
 
 func _ready() -> void:
 	_setup_input()
@@ -81,8 +87,8 @@ func _ready() -> void:
 	touch.is_ready_fn = func(action): return action != "super" or (player != null and player.meter >= Feel.METER_MAX)
 	ui.add_child(touch)
 	info = Label.new()
-	info.position = Vector2(16, 100)
-	info.add_theme_font_size_override("font_size", 18)
+	info.position = Vector2(16, 4)
+	info.add_theme_font_size_override("font_size", 15)
 	info.modulate = Color(1, 1, 1, 0.75)
 	ui.add_child(info)
 	hud = Node2D.new()
@@ -102,8 +108,36 @@ func _ready() -> void:
 	menus.game = self
 	add_child(menus)
 	btn_restart = menus.btn_rematch
+	fps_label = Label.new()
+	fps_label.position = Vector2(8, 696)
+	fps_label.add_theme_font_size_override("font_size", 14)
+	fps_label.modulate = Color(0.6, 1, 0.6, 0.85)
+	ui.add_child(fps_label)
+	debug_panel = CanvasLayer.new()
+	debug_panel.set_script(load("res://scripts/debug_panel.gd"))
+	debug_panel.game = self
+	add_child(debug_panel)
+	Tune.load_saved()
+	apply_video_settings()
 	if start_mode == "menu": go_menu()
 	else: set_mode(start_mode)
+
+## 套用特效等級與 FPS 顯示（設定選單呼叫）。
+func apply_video_settings() -> void:
+	effects_high = audio.effects_high
+	fx.quality_high = effects_high
+	bg.quality_high = effects_high
+	fps_label.visible = audio.show_fps
+
+func set_effects_high(on: bool) -> void:
+	audio.effects_high = on; audio.save_settings(); apply_video_settings()
+
+func set_show_fps(on: bool) -> void:
+	audio.show_fps = on; audio.save_settings(); apply_video_settings()
+
+func toggle_fullscreen() -> void:
+	var fs := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if fs else DisplayServer.WINDOW_MODE_FULLSCREEN)
 
 # ---------------- 畫面流程（M04） ----------------
 func sfx(name: String, pitch := 1.0) -> void:
@@ -122,6 +156,7 @@ func go_menu() -> void:
 	menus.set_in_game(false)
 	touch.enabled = false
 	info.text = ""
+	debug_panel.set_available(false)
 	menus.show_panel("main")
 
 func start_versus(diff: String) -> void:
@@ -161,7 +196,7 @@ func _setup_input() -> void:
 	var map := {
 		"move_left": [KEY_A], "move_right": [KEY_D], "jump": [KEY_SPACE], "up_jump": [KEY_W], "aim_up": [KEY_W], "super": [KEY_L],
 		"dash": [KEY_SHIFT], "light": [KEY_J], "heavy": [KEY_K], "debug": [KEY_F1],
-		"guard": [KEY_S], "mode": [KEY_F2], "difficulty": [KEY_F3], "restart": [KEY_R], "pause": [KEY_ESCAPE, KEY_P],
+		"guard": [KEY_S], "mode": [KEY_F2], "difficulty": [KEY_F3], "restart": [KEY_R], "pause": [KEY_ESCAPE, KEY_P], "dev_panel": [KEY_F4], "show_fps": [KEY_F5],
 	}
 	for action in map:
 		if not InputMap.has_action(action):
@@ -209,6 +244,7 @@ func set_mode(m: String) -> void:
 	menus.show_panel("")
 	menus.set_in_game(true)
 	touch.enabled = true
+	debug_panel.set_available(m == "training")
 	hitstop = 0.0; time_scale = 1.0; dim = 0.0
 	player = _new_fighter(0, 420, Color(0.95, 0.97, 1.0), Color(0.55, 0.62, 0.75))
 	player.controller = AI_CTRL.new(difficulty) if ai_vs_ai else KEYBOARD.new()
@@ -252,6 +288,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if screen != "game": return
 	if e.is_action_pressed("debug"): debug = not debug
+	elif e.is_action_pressed("dev_panel") and mode == "training": debug_panel.toggle()
+	elif e.is_action_pressed("show_fps"): set_show_fps(not audio.show_fps)
 	elif e.is_action_pressed("mode"): set_mode("training" if mode == "versus" else "versus")
 	elif e.is_action_pressed("difficulty"): cycle_difficulty()
 	elif e.is_action_pressed("restart") and mode == "versus" and match_ctl.state == "over": restart_match()
@@ -260,7 +298,12 @@ func _unhandled_input(e: InputEvent) -> void:
 func _fighters() -> Array:
 	return [player, enemy] if enemy != null else [player]
 
+func _process(_dt: float) -> void:
+	if fps_label.visible:
+		fps_label.text = "FPS %d  %s  logic %.2fms" % [Engine.get_frames_per_second(), "HIGH" if effects_high else "LOW", perf_us / 1000.0]
+
 func _physics_process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
 	flash = move_toward(flash, 0.0, dt * 2.2)
 	flash_rect.color.a = flash
 	if screen != "game" or paused or player == null:
@@ -278,7 +321,10 @@ func _physics_process(dt: float) -> void:
 	if hitstop > 0:
 		hitstop -= dt
 	else:
-		for a in actors: a.tick(sdt)
+		# M05：每幀輪流決定雙方誰先行動，避免固定先手造成同時出招時左方占優
+		var order := actors.duplicate()
+		if Engine.get_physics_frames() % 2 == 1: order.reverse()
+		for a in order: a.tick(sdt)
 		_push_apart()
 	if mode == "versus": match_ctl.tick(dt)
 	fx.tick(sdt)
@@ -294,11 +340,14 @@ func _physics_process(dt: float) -> void:
 	if enemy != null: fx_x = (player.global_position.x + enemy.global_position.x) * 0.5
 	elif dummy != null: fx_x = (player.global_position.x + dummy.global_position.x) * 0.5
 	bg.focus_x = lerpf(bg.focus_x, fx_x, 0.08)
-	queue_redraw()
-	debug_layer.queue_redraw()
-	dim_layer.queue_redraw()
-	hud.queue_redraw()
-	if touch.visible: touch.queue_redraw()   # 必殺鍵依能量即時變色
+	# M05：只重畫有變化的圖層
+	if debug or debug_layer.get_meta("was", false): debug_layer.queue_redraw()
+	debug_layer.set_meta("was", debug)
+	if absf(dim - _dim_drawn) > 0.001:
+		_dim_drawn = dim; dim_layer.queue_redraw()
+	if mode == "training": hud.queue_redraw()
+	if touch.visible: touch.refresh()        # 必殺鍵依能量即時變色（有變化才重畫）
+	perf_us = Time.get_ticks_usec() - t0
 
 func btn_rematch_focus() -> void:
 	menus.btn_rematch.grab_focus.call_deferred()
@@ -352,7 +401,7 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 		var dir: int = attacker.facing
 		var point := hb.intersection(hurt).get_center()
 		if t.has_method("is_blocking_from") and t.is_blocking_from(dir):
-			t.take_block(dir, prof, mult)
+			t.take_block(dir, prof, mult, hit_name)
 			block_count += 1
 			hitstop = maxf(hitstop, Feel.GUARD_HITSTOP)
 			add_shake(Feel.GUARD_SHAKE)
@@ -366,10 +415,10 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 		if prof.has("recoil"):
 			var rc: Vector2 = prof.recoil
 			attacker.velocity = Vector2(rc.x * dir, minf(attacker.velocity.y, rc.y))
-		last_hitstop = float(prof.hitstop) * (1.0 + (mult - 1.0) * 0.5)
+		last_hitstop = float(prof.hitstop) * (1.0 + (mult - 1.0) * 0.5) * Tune.hitstop_mul
 		hitstop = maxf(hitstop, last_hitstop)
 		hitstop_count += 1
-		last_shake = float(prof.shake) * mult
+		last_shake = float(prof.shake) * mult * Tune.shake_mul
 		add_shake(last_shake)
 		fx.burst(point, dir, int(prof.sparks), 1.0 if not prof.launch else 1.4)
 		sfx(prof.get("sfx", "hit_light"))

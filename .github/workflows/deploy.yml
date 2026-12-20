@@ -3,6 +3,7 @@ name: 測試並部署網頁版
 on:
   push:
     branches: [main]
+    tags: ["v*"]          # 推送版本 tag（例如 v1.0.0）時另外建置 Windows 版並發佈 Release
   workflow_dispatch:
 
 permissions:
@@ -11,7 +12,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -30,7 +31,7 @@ jobs:
           path: |
             ~/godot
             ~/.local/share/godot/export_templates
-          key: godot-${{ env.GODOT_VERSION }}-web-nothreads
+          key: godot-${{ env.GODOT_VERSION }}-web-nothreads-win64
 
       - name: 下載 Godot 與網頁匯出範本
         if: steps.cache.outputs.cache-hit != 'true'
@@ -40,7 +41,7 @@ jobs:
           curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/$V/Godot_v${V}_linux.x86_64.zip
           unzip -q g.zip && mv Godot_v${V}_linux.x86_64 godot && rm g.zip
           curl -sSL -o t.tpz https://github.com/godotengine/godot/releases/download/$V/Godot_v${V}_export_templates.tpz
-          unzip -q t.tpz templates/web_nothreads_release.zip templates/version.txt
+          unzip -q t.tpz templates/web_nothreads_release.zip templates/windows_release_x86_64.exe templates/version.txt
           D=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
           mkdir -p $D && mv templates/* $D/ && rm -rf templates t.tpz
 
@@ -64,12 +65,30 @@ jobs:
           test -f build/web/index.wasm
           touch build/web/.nojekyll
 
+      - name: 匯出 Windows 版（只在版本 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p build/windows
+          ~/godot/godot --headless --path . --export-release "Windows Desktop" build/windows/StickFight.exe
+          test -f build/windows/StickFight.exe
+          cp README.md ASSET_CREDITS.md build/windows/
+          cd build && zip -r -q "StickFight-${GITHUB_REF_NAME}-windows.zip" windows
+
+      - name: 上傳 Windows 版建置結果
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: build/StickFight-*-windows.zip
+
       - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
         with:
           path: build/web
 
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -77,3 +96,24 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # 只用 GitHub 自動提供的 GITHUB_TOKEN 建立 Release，不需要任何自訂密鑰
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-build
+      - name: 建立 GitHub Release 並上傳 Windows 版
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Release 已存在（例如在 GitHub 網頁上建立 tag 時）就只上傳/覆蓋檔案
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "StickFight $GITHUB_REF_NAME" \
+              --notes "Windows 版：下載 zip 解壓縮後執行 StickFight.exe。網頁版：https://lucypigr.github.io/Claude-man/"
+          fi
+          gh release upload "$GITHUB_REF_NAME" StickFight-*-windows.zip --repo "$GITHUB_REPOSITORY" --clobber

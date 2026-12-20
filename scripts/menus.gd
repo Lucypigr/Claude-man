@@ -17,6 +17,10 @@ var sfx_slider: HSlider
 var bgm_label: Label
 var sfx_label: Label
 var settings_from := "main"     # 從主選單或暫停選單進入設定
+var btn_effects: Button
+var btn_fps: Button
+var btn_fullscreen: Button
+var version_label: Label
 
 func _ready() -> void:
 	layer = 10
@@ -126,6 +130,12 @@ func _build_main() -> void:
 	_center(v, _btn("VERSUS", func(): show_panel("difficulty")))
 	_center(v, _btn("TRAINING", func(): game.start_training(), Vector2(320, 58), 26, true))
 	_center(v, _btn("SETTINGS", func(): open_settings("main")))
+	version_label = Label.new()
+	version_label.text = "v" + str(ProjectSettings.get_setting("application/config/version", "dev"))
+	version_label.position = Vector2(1160, 684)
+	version_label.add_theme_font_size_override("font_size", 18)
+	version_label.modulate = Color(1, 1, 1, 0.6)
+	panels["main"].add_child(version_label)
 
 func _build_difficulty() -> void:
 	var v := _panel("difficulty", "SELECT DIFFICULTY", 0.25)
@@ -158,6 +168,15 @@ func _build_settings() -> void:
 	bgm_slider = a[0]; bgm_label = a[1]
 	var b := _slider_row(v, "SFX", 0.8, func(x): game.audio.set_sfx_volume(x))
 	sfx_slider = b[0]; sfx_label = b[1]
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 14)
+	btn_effects = _btn("EFFECTS: HIGH", func(): game.set_effects_high(not game.audio.effects_high); _sync_video(), Vector2(250, 50), 20)
+	btn_fps = _btn("FPS: OFF", func(): game.set_show_fps(not game.audio.show_fps); _sync_video(), Vector2(170, 50), 20)
+	btn_fullscreen = _btn("FULLSCREEN", func(): game.toggle_fullscreen(), Vector2(210, 50), 20)
+	btn_fullscreen.visible = not OS.has_feature("web_ios")       # iPhone Safari 不支援全螢幕 API
+	h.add_child(btn_effects); h.add_child(btn_fps); h.add_child(btn_fullscreen)
+	v.add_child(h)
 	_center(v, _btn("BACK", func(): game.sfx("ui_back"); show_panel(settings_from if settings_from != "main" else "main")))
 
 func open_settings(from: String) -> void:
@@ -166,7 +185,12 @@ func open_settings(from: String) -> void:
 	sfx_slider.set_value_no_signal(game.audio.sfx_volume * 100)
 	bgm_label.text = "%d%%" % int(bgm_slider.value)
 	sfx_label.text = "%d%%" % int(sfx_slider.value)
+	_sync_video()
 	show_panel("settings")
+
+func _sync_video() -> void:
+	btn_effects.text = "EFFECTS: " + ("HIGH" if game.audio.effects_high else "LOW")
+	btn_fps.text = "FPS: " + ("ON" if game.audio.show_fps else "OFF")
 
 func _build_pause() -> void:
 	var v := _panel("pause", "PAUSED", 0.6)

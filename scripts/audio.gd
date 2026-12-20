@@ -33,6 +33,9 @@ const SFX := {
 }
 
 var bgm_volume := 0.7
+# ---- M05：畫面設定（同一個設定檔） ----
+var effects_high := true        # 手機預設低特效（沒有存檔時）
+var show_fps := false
 var sfx_volume := 0.8
 var unlocked := false           # 瀏覽器：使用者互動後才可播放
 var want_music := true
@@ -140,11 +143,16 @@ func save_settings() -> void:
 	var c := ConfigFile.new()
 	c.set_value("audio", "bgm", bgm_volume)
 	c.set_value("audio", "sfx", sfx_volume)
+	c.set_value("video", "effects_high", effects_high)
+	c.set_value("video", "show_fps", show_fps)
 	c.save(SETTINGS_PATH)
 
 func load_settings() -> void:
 	var c := ConfigFile.new()
+	effects_high = not (OS.has_feature("web_ios") or OS.has_feature("web_android") or OS.has_feature("mobile"))
 	if c.load(SETTINGS_PATH) == OK:
 		bgm_volume = float(c.get_value("audio", "bgm", bgm_volume))
 		sfx_volume = float(c.get_value("audio", "sfx", sfx_volume))
+		effects_high = bool(c.get_value("video", "effects_high", effects_high))
+		show_fps = bool(c.get_value("video", "show_fps", show_fps))
 	_apply()

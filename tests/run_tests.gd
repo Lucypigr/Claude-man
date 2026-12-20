@@ -9,9 +9,10 @@ var passed := 0
 var failed := 0
 
 func _init() -> void:
+	Tune.clear_saved(); Tune.reset()      # 測試用預設手感
 	await _run("三段連擊：時間窗內按 J 可接出 拳→拳→迴旋踢", t_combo)
 	await _run("超時中斷：時間窗結束後按 J 重新從第一段開始", t_timeout)
-	await _run("太早按：時間窗開啟前過早按 J 不會接招", t_too_early)
+	await _run("輸入緩衝：提早約 7 影格按能接上；超出緩衝不接（M05 更新）", t_too_early)
 	await _run("單次命中：同一招判定持續多幀只命中一次", t_single_hit)
 	await _run("命中回饋：停頓、震動、火花、閃白、擊退", t_hit_feedback)
 	await _run("揮空：沒有停頓、震動、火花", t_whiff)
@@ -52,6 +53,15 @@ func _init() -> void:
 	await _run_vs("M04 BGM：循環、必殺/KO 慢動作降音量、KO 閃白", t_bgm_duck)
 	await _run_menu("M04 網頁自動播放：第一次互動後才開始播音樂", t_web_unlock)
 	await _run_vs("M04 觸控：選單/暫停時停用；按鍵不壓到 HUD 與暫停鍵", t_touch_m04)
+	# ---- M05 ----
+	await _run_vs("M05 連段傷害遞減與上限（含必殺 ≤ 40%）", t_combo_scaling)
+	await _run_menu("M05 防禦硬直：輕攻擊被防大致安全，重攻擊/上挑/衝刺斬/必殺被防有破綻", t_block_frames)
+	await _run_vs("M05 起身無敵：倒地、起身與起身後短暫時間打不到", t_wakeup)
+	await _run_vs("M05 連段取消時轉向對手", t_turn_on_cancel)
+	await _run("M05 除錯面板：顯示影格/連段/輸入、調整參數生效、存檔與還原", t_dev_panel)
+	await _run_vs("M05 特效等級：低特效粒子較少、無殘影；物件池上限", t_effects)
+	await _run_menu("M05 FPS 顯示與設定保存、標題版本號", t_fps_version)
+	await _run_vs("M05 效能：AI 對戰邏輯每幀平均耗時", t_perf, false)
 	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -148,12 +158,25 @@ func t_timeout():
 	return ""
 
 func t_too_early():
+	# M05：輸入緩衝約 8 影格 — 時間窗開啟前 7 影格按下也能接上
 	await near_dummy()
 	await press("light")
-	await step(1)
-	await press("light")   # 約 t=0.03，遠早於時間窗 0.15 - 緩衝 0.08
+	var w: Vector2 = Feel.CANCEL["jab1"]
+	await wait_until(func(): return p.move_t >= w.x - 7.0 / 60.0, 60)
+	await press("light")
+	await wait_until(func(): return p.state != "attack" or p.move_name == "jab2", 60)
+	if not "jab2" in p.combo_log: return "提早 7 影格按沒有接上 jab2: %s" % [p.combo_log]
 	await wait_until(func(): return p.state != "attack", 120)
-	if "jab2" in p.combo_log: return "過早按也接出了 jab2: %s" % [p.combo_log]
+	await step(60)
+	# 超出緩衝：spin 的上挑時間窗從 0.30 開始，太早按（緩衝已過期）不會接上挑
+	p.combo_log = []
+	p.position.x = d.position.x - 95
+	await step(5)
+	p.start_move("spin")
+	await wait_until(func(): return p.move_t >= 0.05, 30)
+	await step(1, {"up": true, "light": true})
+	await wait_until(func(): return p.state != "attack", 120)
+	if "launcher" in p.combo_log: return "超出緩衝的早按也接出上挑: %s" % [p.combo_log]
 	return ""
 
 func t_single_hit():
@@ -901,4 +924,165 @@ func t_touch_m04():
 		if r.position.y < 100: return "%s 壓到上方 HUD" % b.label
 	main.go_menu()
 	if t.enabled: return "主選單時觸控應停用"
+	return ""
+
+# ================= M05 =================
+func t_combo_scaling():
+	await _face_off()
+	var cap := int(round(e.max_hp * Feel.COMBO_DAMAGE_CAP))
+	e.position.y = 300; e.state = "launched"; e.velocity = Vector2.ZERO
+	await step(1)
+	var dmgs := []
+	for i in 25:
+		var hp0: int = e.hp
+		e.state = "launched"            # 維持在連段中
+		main.check_hit(p, e.hurtbox(), "super_final" if i % 5 == 4 else "launcher", [], 1.0)
+		dmgs.append(hp0 - e.hp)
+		e.hang_t = 1.0
+	if e.combo_damage > cap: return "連段傷害 %d 超過上限 %d" % [e.combo_damage, cap]
+	if e.max_hp - e.hp > cap: return "總扣血 %d 超過上限" % (e.max_hp - e.hp)
+	if dmgs[1] != 9 or dmgs[2] >= 9: return "遞減錯誤 %s" % [dmgs.slice(0, 6)]
+	if Feel.combo_scale(1) != 1.0 or Feel.combo_scale(20) != Feel.COMBO_SCALE_MIN: return "遞減函式錯誤"
+	# 新連段重新計算
+	await step(400)
+	e.reset_for_round(590, -1); await step(3)
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	if e.combo_hits != 1 or e.combo_damage != 6: return "新連段沒有重新計算（%d 下 %d 傷害）" % [e.combo_hits, e.combo_damage]
+	return ""
+
+func _remain(name: String) -> int:
+	var m := Moves.get_move(name)
+	var last: Dictionary = m.hits[m.hits.size() - 1]
+	return int(round((float(m.end) - float(last.active.x)) * 60))
+
+func _on_block(name: String) -> int:
+	var m := Moves.get_move(name)
+	var last: Dictionary = m.hits[m.hits.size() - 1]
+	return int(round(float(Feel.BLOCKSTUN.get(last.hit, Feel.GUARD_STUN)) * 60)) - _remain(name)
+
+func t_block_frames():
+	var fastest := int(round(Moves.get_move("jab1").hits[0].active.x * 60)) + 1
+	for n in ["jab1", "jab2"]:
+		if _on_block(n) <= -fastest: return "%s 被防 %d，應大致安全（> -%d）" % [n, _on_block(n), fastest]
+	for n in ["heavy", "launcher", "dash_slash", "super", "spin"]:
+		if _on_block(n) > -fastest - 3: return "%s 被防只有 %d，破綻不夠明確" % [n, _on_block(n)]
+	if not FileAccess.file_exists("res://BALANCE.md"): return "缺少 BALANCE.md"
+	var md := FileAccess.get_file_as_string("res://BALANCE.md")
+	for n in ["jab1", "heavy", "super", "slam", "dash_slash"]:
+		if not ("| " + n + " |") in md: return "BALANCE.md 缺少 %s" % n
+	return ""
+
+func t_wakeup():
+	await _face_off()
+	e.hp = 100
+	main.check_hit(p, e.hurtbox(), "heavy", [], 1.0)
+	var ok := await wait_until(func(): return e.state == "down", 200)
+	if not ok: return "沒有倒地"
+	if e.can_be_hit(): return "倒地時可被打"
+	await wait_until(func(): return e.state == "getup", 100)
+	if e.can_be_hit(): return "起身時可被打"
+	await wait_until(func(): return e.state == "idle", 100)
+	if e.can_be_hit(): return "起身後立刻可被打（應有 %.2f 秒無敵）" % Feel.WAKEUP_INVULN
+	await step(int(Feel.WAKEUP_INVULN * 60) + 2)
+	if not e.can_be_hit(): return "無敵沒有結束"
+	return ""
+
+func t_turn_on_cancel():
+	p.position = Vector2(500, 620); e.position = Vector2(590, 620)
+	await step(4)
+	await press("light")
+	if p.facing != 1: return "起始面向錯誤"
+	e.position.x = 420                  # 對手繞到背後
+	var w: Vector2 = Feel.CANCEL["jab1"]
+	await wait_until(func(): return p.move_t >= w.x + 0.01, 60)
+	await press("light")
+	if p.move_name != "jab2": return "沒接出 jab2"
+	if p.facing != -1: return "取消接招時沒有轉向對手"
+	return ""
+
+func t_dev_panel():
+	var dp = main.debug_panel
+	if not dp.dev_btn.visible: return "訓練場沒有 DEV 鍵"
+	dp.toggle()
+	if not dp.is_open(): return "面板沒有打開"
+	await near_dummy()
+	await press("light")
+	await step(3)
+	if not "jab1" in dp.info.text or not "出招" in dp.info.text: return "沒有顯示招式影格（%s）" % dp.info.text
+	await wait_until(func(): return p.state != "attack", 60)
+	await step(2)
+	if not "連段" in dp.info.text or not "J" in dp.info.text: return "沒有顯示連段/輸入紀錄"
+	dp.sliders["hitstop_mul"].value = 2.0
+	if Tune.hitstop_mul != 2.0: return "滑桿沒有改變參數"
+	dp.sliders["gravity"].value = 3000
+	await step(80)
+	main.hitstop_count = 0
+	await press("light")
+	await wait_until(func(): return main.hitstop_count > 0, 30)
+	if absf(main.last_hitstop - 0.12) > 0.001: return "打擊停頓倍率沒有生效（%.3f）" % main.last_hitstop
+	Tune.save()
+	Tune.reset()
+	if Tune.gravity != Feel.GRAVITY: return "還原失敗"
+	if not Tune.load_saved() or Tune.gravity != 3000 or Tune.hitstop_mul != 2.0: return "存檔讀回失敗"
+	Tune.clear_saved(); Tune.reset()
+	main.go_menu()
+	if dp.dev_btn.visible: return "離開訓練場後 DEV 鍵應隱藏"
+	return ""
+
+func t_effects():
+	main.set_effects_high(true)
+	main.fx.burst(Vector2(400, 400), 1, 20, 1.0)
+	var hi: int = main.fx.sparks.size()
+	await step(30)
+	main.set_effects_high(false)
+	main.fx.burst(Vector2(400, 400), 1, 20, 1.0)
+	var lo: int = main.fx.sparks.size()
+	if lo >= hi: return "低特效粒子沒有減少（%d vs %d）" % [lo, hi]
+	await step(30)
+	p.position = Vector2(300, 620); await step(3)
+	await step(1, {"right": true, "dash": true})
+	await step(6, {"right": true})
+	if p.afterimages.size() > 0: return "低特效仍產生殘影"
+	main.set_effects_high(true)
+	for i in 50: main.fx.burst(Vector2(400, 400), 1, 30, 1.0)
+	if main.fx.sparks.size() > main.fx.MAX_SPARKS: return "粒子超過物件池上限"
+	await step(10, {"right": true})
+	await step(1, {"right": true, "dash": true})
+	for i in 20:
+		await step(1, {"right": true})
+		if p.afterimages.size() > p.MAX_AFTERIMAGES: return "殘影超過上限"
+	main.audio.effects_high = true; main.audio.save_settings()
+	return ""
+
+func t_fps_version():
+	var a = main.audio
+	var old: bool = a.show_fps
+	main.set_show_fps(true)
+	if not main.fps_label.visible: return "FPS 沒有顯示"
+	await process_frame
+	if not main.fps_label.text.begins_with("FPS"): return "FPS 文字錯誤"
+	main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	if not main.fps_label.visible: return "FPS 設定沒有保存"
+	main.set_show_fps(old)
+	var ver: String = ProjectSettings.get_setting("application/config/version")
+	if main.menus.version_label.text != "v" + ver or ver == "": return "標題沒有顯示版本號（%s）" % main.menus.version_label.text
+	if not main.menus.version_label.is_visible_in_tree(): return "版本號不可見"
+	return ""
+
+func t_perf():
+	main.ai_vs_ai = true
+	main.set_mode("versus")
+	main.match_ctl.state = "fight"
+	main.player.input_enabled = true; main.enemy.input_enabled = true
+	main.player.controller.set_difficulty("hard"); main.enemy.controller.set_difficulty("hard")
+	var total := 0; var mx := 0; var n := 0
+	for i in 1500:
+		await physics_frame
+		total += main.perf_us; mx = maxi(mx, main.perf_us); n += 1
+	var avg := float(total) / n / 1000.0
+	print("    效能：邏輯平均 %.3f ms / 最高 %.3f ms（%d 幀）" % [avg, mx / 1000.0, n])
+	if avg > 3.0: return "邏輯平均 %.2f ms 太慢" % avg
 	return ""

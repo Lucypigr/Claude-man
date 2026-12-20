@@ -1,5 +1,5 @@
 # HANDOFF
-- 版本：M04 場景、UI 與音效（2026-12-20）；M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
+- 版本：v1.0.0／M05 平衡、手感、效能與發佈（2026-12-20）；M04 場景、UI 與音效（2026-12-20）；M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
 - 結構：data/feel.gd（手感參數）、data/moves.gd（招式資料）、data/poses.gd（骨架/姿勢/繪製）、
   scripts/fighter.gd（角色狀態機，M03 前為 player.gd）、scripts/dummy.gd、scripts/fx.gd、scripts/main.gd（場地/停頓/命中/除錯）
 - 新增招式：poses.gd 加姿勢 → moves.gd 加一筆 → 需要接招就在 feel.gd 的 CANCEL 加時間窗
@@ -18,3 +18,8 @@
 - 新增音效：在 audio.gd 的 SFX 加一筆，檔案放 assets/audio/，並更新 ASSET_CREDITS.md（測試會檢查每個檔案都有列出）
 - 揮空 Placeholder 生成方式：帶通濾波白噪音、中心頻率 1.8k→4.4kHz 滑動、sin^1.5 包絡、0.18–0.24 秒（M04 對話中的 Python 腳本）
 - 已知問題（M04）：沒有 BGM intro；Web 版 2D MSAA 不支援（只有警告）；KO 閃白強度固定
+- M05：平衡數據 BALANCE.md（重新產生：godot --headless --fixed-fps 60 --path . -s tests/balance_report.gd -- 40，約 8 分鐘；
+  檔尾「M05 調整紀錄」是手寫的，重新產生前先備份）
+- 執行中可調手感：data/tune.gd（訓練場 F4/DEV 面板）；正式預設值仍在 data/feel.gd，滿意後把數值抄回 feel.gd
+- 發佈 Windows 版：git tag v1.0.0 && git push origin v1.0.0（或在 GitHub 網頁 Releases 建立 tag）→ Actions 自動上傳 zip
+- 已知問題（M05）：普通難度對新手型偏弱（約 25% 勝率）；首次載入 wasm 約 35 MB（gzip 後約 8 MB）

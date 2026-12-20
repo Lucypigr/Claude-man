@@ -54,6 +54,14 @@ var ko := false
 var hit_count := 0           # 被命中次數（測試用）
 var blocked_count := 0       # 成功防禦次數（測試用）
 var guard_held := false
+# ---- M05 ----
+var combo_hits := 0          # 這次連段被打的次數（傷害遞減用）
+var combo_damage := 0        # 這次連段累積傷害
+var last_combo_damage := 0
+var max_combo_damage := 0
+var invuln_t := 0.0          # 起身後的額外無敵
+var input_log: Array = []    # 除錯面板：最近的輸入 [{f, keys}]
+var _last_mx := 0.0
 
 # 輸入：scripted=true 時由測試腳本填 test_input
 var scripted := false
@@ -84,6 +92,7 @@ func capture_input() -> void:
 	elif scripted: i = test_input
 	elif controller != null: i = controller.get_input(self, get_physics_process_delta_time())
 	guard_held = i.get("guard", false)
+	_log_input(i)
 	for k in ["jump", "dash", "light", "heavy", "upjump", "super"]:
 		_q[k] = _q.get(k, false) or i.get(k, false)
 	_q["mx"] = float(i.get("right", false)) - float(i.get("left", false))
@@ -103,6 +112,8 @@ func tick(dt: float) -> void:
 	land_t -= dt
 	flash -= dt
 	var mx: float = inp.get("mx", 0.0)
+	_last_mx = mx
+	invuln_t -= dt
 	if state in HURT_STATES:
 		_tick_hurt(dt)
 		_update_pose(dt)
@@ -168,7 +179,8 @@ func tick(dt: float) -> void:
 					start_move("heavy" if is_on_floor() else "slam")
 
 	if state != "dash" and not _sustaining():
-		var g := Feel.GRAVITY * (Feel.AIR_HANG_GRAVITY if hang_t > 0 else 1.0)
+		var g := Tune.gravity * (Tune.hang_gravity if hang_t > 0 else 1.0)
+		if hang_t <= 0 and velocity.y > 0: g *= Tune.fall_mul     # 下落較俐落
 		velocity.y += g * dt
 	hang_t -= dt
 	chase_t -= dt
@@ -207,7 +219,7 @@ func _sustaining() -> bool:
 func _try_chase() -> bool:
 	if chase_target == null or not is_instance_valid(chase_target): return false
 	var dy: float = maxf(global_position.y - chase_target.global_position.y + 60.0, 120.0)
-	velocity.y = maxf(-sqrt(2.0 * Feel.GRAVITY * dy), Feel.CHASE_MAX_VELOCITY)
+	velocity.y = maxf(-sqrt(2.0 * Tune.gravity * dy), Feel.CHASE_MAX_VELOCITY)
 	var dx: float = chase_target.global_position.x - global_position.x
 	velocity.x = clampf(dx / Feel.CHASE_HOMING_TIME, -700, 700)
 	if absf(dx) > 4: facing = 1 if dx > 0 else -1
@@ -225,8 +237,25 @@ func on_hit_confirm(target: Node2D, prof: Dictionary, hang: bool) -> void:
 		chase_t = Feel.CHASE_WINDOW
 		chase_target = target
 	if hang and not is_on_floor():
-		hang_t = Feel.AIR_HANG_TIME
+		hang_t = Tune.hang_time
 		velocity.y = minf(velocity.y, Feel.AIR_HANG_POP)
+
+func _log_input(i: Dictionary) -> void:
+	var keys := []
+	for k in ["light", "heavy", "jump", "upjump", "dash", "super"]:
+		if i.get(k, false): keys.append({"light": "J", "heavy": "K", "jump": "跳", "upjump": "W", "dash": "衝", "super": "L"}[k])
+	if keys.is_empty(): return
+	if i.get("up", false): keys.push_front("↑")
+	if i.get("left", false): keys.push_front("←")
+	if i.get("right", false): keys.push_front("→")
+	input_log.append({"f": Engine.get_physics_frames(), "keys": "+".join(keys)})
+	if input_log.size() > 12: input_log.pop_front()
+
+const MAX_TRAIL_POINTS := 12     # M05：每個肢體拖尾點數上限
+const MAX_AFTERIMAGES := 6       # M05：殘影上限（低特效時不產生殘影）
+
+func _fx_high() -> bool:
+	return game == null or game.get("effects_high") == null or game.effects_high
 
 func _sfx(name: String) -> void:
 	if game and game.has_method("sfx"): game.sfx(name)
@@ -237,17 +266,18 @@ func _face_opponent() -> void:
 
 # ================= M03：受擊 / 防禦 / 倒地 =================
 func can_be_hit() -> bool:
-	return state != "down" and state != "getup" and not ko
+	return state != "down" and state != "getup" and not ko and invuln_t <= 0
 
 ## 攻擊方面向 dir 時，這次攻擊能否被防住：只有地面、正面、防禦中。
 func is_blocking_from(dir: int) -> bool:
 	return state == "guard" and is_on_floor() and facing == -dir
 
-func take_block(dir: int, prof: Dictionary, mult: float) -> void:
+func take_block(dir: int, prof: Dictionary, mult: float, hit_name := "") -> void:
 	var rate := Feel.GUARD_SUPER_DAMAGE if prof.get("super", false) else Feel.GUARD_DAMAGE
 	hp = max(0, hp - maxi(1, int(round(float(prof.damage) * mult * rate))))
 	velocity.x = dir * Feel.GUARD_PUSHBACK * (1.5 if prof.get("launch", false) else 1.0)
-	stun_t = Feel.GUARD_STUN
+	stun_t = float(Feel.BLOCKSTUN.get(hit_name, Feel.GUARD_STUN))
+	combo_hits = 0; combo_damage = 0
 	blocked_count += 1
 	if hp == 0:
 		_launch(dir, Vector2(300, -500))
@@ -262,12 +292,15 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 	if not airborne: juggle_hits = 0
 	juggle_hits += 1
 	hit_count += 1
+	if not (state in ["hurt", "launched"]):
+		combo_hits = 0; combo_damage = 0        # 新的連段
+	combo_hits += 1
 	_cancel_action()
-	hp = max(0, hp - int(round(float(prof.damage) * mult)))
+	hp = max(0, hp - _combo_damage(float(prof.damage) * mult))
 	flash = Feel.FLASH_TIME
 	meter = minf(Feel.METER_MAX, meter + float(prof.get("meter", Feel.METER_GAIN)) * Feel.METER_GAIN_ON_HURT)
 	if prof.get("slam", false): slam_pending = true
-	var kb: Vector2 = prof.knockback * mult
+	var kb: Vector2 = prof.knockback * mult * Tune.kb_mul
 	var can_hang: bool = prof.get("hang", false) and (prof.get("ignore_limit", false) or juggle_hits <= Feel.AIR_JUGGLE_LIMIT)
 	if hp == 0:
 		ko = true
@@ -279,7 +312,7 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 		velocity.x = dir * kb.x
 		if prof.launch: bounced = false
 		if can_hang:
-			hang_t = Feel.AIR_HANG_TIME
+			hang_t = Tune.hang_time
 			velocity.y = kb.y if kb.y != 0.0 else velocity.y
 		else:
 			hang_t = 0.0
@@ -290,6 +323,16 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 	stun_t = float(prof.get("stun", Feel.HITSTUN))
 	velocity.x = dir * kb.x
 	return false
+
+## 連段傷害：依連段第幾下遞減，且整個連段不超過最大血量的 COMBO_DAMAGE_CAP。
+func _combo_damage(base: float) -> int:
+	var dmg := maxi(1, int(round(base * Feel.combo_scale(combo_hits))))
+	var cap := int(round(max_hp * Feel.COMBO_DAMAGE_CAP))
+	dmg = clampi(dmg, 0, maxi(0, cap - combo_damage))
+	combo_damage += dmg
+	last_combo_damage = combo_damage
+	max_combo_damage = maxi(max_combo_damage, combo_damage)
+	return dmg
 
 func _launch(dir: int, v: Vector2) -> void:
 	state = "launched"
@@ -304,7 +347,7 @@ func _tick_hurt(dt: float) -> void:
 		"hurt":
 			velocity.x = move_toward(velocity.x, 0, Feel.DUMMY_FRICTION * dt)
 			stun_t -= dt
-			if stun_t <= 0: state = "idle"
+			if stun_t <= 0: state = "idle"; combo_hits = 0; combo_damage = 0
 		"launched":
 			airtime += dt
 		"down":
@@ -315,8 +358,10 @@ func _tick_hurt(dt: float) -> void:
 		"getup":
 			velocity.x = 0
 			down_t -= dt
-			if down_t <= 0: state = "idle"
-	velocity.y += Feel.GRAVITY * dt * (Feel.AIR_HANG_GRAVITY if hang_t > 0 else 1.0)
+			if down_t <= 0:
+				state = "idle"
+				invuln_t = Feel.WAKEUP_INVULN
+	velocity.y += Tune.gravity * dt * (Tune.hang_gravity if hang_t > 0 else 1.0)
 	hang_t -= dt
 	_slide()
 	if state == "launched":
@@ -347,12 +392,16 @@ func reset_for_round(x: float, face: int) -> void:
 	state = "idle"
 	_cancel_action()
 	stun_t = 0; hang_t = 0; down_t = 0; flash = 0; juggle_hits = 0
+	combo_hits = 0; combo_damage = 0; invuln_t = 0
 	slam_pending = false
 	trails = {}; afterimages = []
 	pose = Poses.get_pose("idle").duplicate()
 
 func start_move(name: String) -> void:
 	var m := Moves.get_move(name)
+	if Feel.TURN_ON_CANCEL and state == "attack":     # 連段取消時立即轉向，減少轉向延遲
+		if opponent != null and is_on_floor(): _face_opponent()
+		elif _last_mx != 0 and is_on_floor(): facing = 1 if _last_mx > 0 else -1
 	if m.has("cost"):
 		if meter < float(m.cost): return
 		meter = 0.0
@@ -529,12 +578,14 @@ func _update_trails(dt: float) -> void:
 	for l in limbs:
 		if not trails.has(l): trails[l] = []
 		trails[l].append({"p": global_position + j[l], "age": 0.0})
+		if trails[l].size() > MAX_TRAIL_POINTS: trails[l].pop_front()
 	for a in afterimages: a.age += dt
 	afterimages = afterimages.filter(func(a): return a.age < Feel.AFTERIMAGE_LIFE)
 	_after_timer -= dt
-	if limbs.size() > 0 and _after_timer <= 0:
+	if limbs.size() > 0 and _after_timer <= 0 and _fx_high():
 		_after_timer = Feel.AFTERIMAGE_INTERVAL
 		afterimages.append({"j": j, "o": global_position, "age": 0.0})
+		if afterimages.size() > MAX_AFTERIMAGES: afterimages.pop_front()
 
 func _draw() -> void:
 	for a in afterimages:

@@ -68,6 +68,15 @@ func _release(action: String, idx: int) -> void:
 	if not fingers.values().has(action):
 		Input.action_release(action)
 
+var _last_sig := ""
+## 只有按鍵狀態或可用狀態改變時才重畫（M05 效能）。
+func refresh() -> void:
+	var sig := str(fingers.values())
+	if is_ready_fn.is_valid(): sig += str(is_ready_fn.call("super"))
+	if sig != _last_sig:
+		_last_sig = sig
+		queue_redraw()
+
 func is_held(action: String) -> bool:
 	return fingers.values().has(action)
 

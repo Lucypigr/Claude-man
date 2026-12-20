@@ -64,6 +64,9 @@ var input_log: Array = []    # 除錯面板：最近的輸入 [{f, keys}]
 var _last_mx := 0.0
 var combo_cap := true        # M06：雜兵不套用單一連段傷害上限
 var out_damage_mul := 1.0    # M06：造成傷害的倍率（雜兵較低；1v1 與玩家都是 1）
+# ---- M07 ----
+var mods = null              # 肉鴿強化修飾器（RunState）；只有街頭肉鴿的玩家有，其他模式為 null
+var move_start_x := 0.0      # 出招時的位置（衝刺斬殘影用）
 
 # 輸入：scripted=true 時由測試腳本填 test_input
 var scripted := false
@@ -87,6 +90,17 @@ func _ready() -> void:
 	collision_layer = 2
 	collision_mask = 1
 	floor_snap_length = 8.0
+
+## M07：讀取肉鴿修飾器數值（沒有修飾器時為 0，行為與 M06 相同）。
+func _m(key: String) -> float:
+	return mods.stat(key) if mods != null else 0.0
+
+## 必殺所需能量／能量上限（「超載」強化會降低）。
+func meter_max() -> float:
+	return Feel.METER_MAX * (1.0 - _m("meter_cut"))
+
+func _event(ev: String, target: Node2D = null) -> void:
+	if mods != null and game and game.has_method("on_fighter_event"): game.on_fighter_event(self, ev, move_name, target)
 
 func capture_input() -> void:
 	var i: Dictionary = {}
@@ -131,7 +145,7 @@ func tick(dt: float) -> void:
 			velocity = Vector2(facing * Feel.DASH_SPEED, 0)
 			if pending_light > 0:
 				pending_light = 0; start_move("dash_slash")
-			elif inp.get("super", false) and meter >= Feel.METER_MAX:
+			elif inp.get("super", false) and meter >= meter_max():
 				start_move("super")
 			elif dash_t <= 0:
 				velocity.x *= 0.35
@@ -152,7 +166,7 @@ func tick(dt: float) -> void:
 				stun_t = 0
 			if state != "guard":
 				var acc := Feel.GROUND_ACCEL if is_on_floor() else Feel.AIR_ACCEL
-				velocity.x = move_toward(velocity.x, mx * Feel.RUN_SPEED, acc * dt)
+				velocity.x = move_toward(velocity.x, mx * Feel.RUN_SPEED * (1.0 + _m("move_speed")), acc * dt)
 				var jump_now: bool = inp.get("jump", false)
 				if inp.get("upjump", false):
 					if chase_t > 0: jump_now = true
@@ -164,7 +178,7 @@ func tick(dt: float) -> void:
 					pass
 				elif jump_now and is_on_floor():
 					velocity.y = Feel.JUMP_VELOCITY
-				if inp.get("super", false) and meter >= Feel.METER_MAX:
+				if inp.get("super", false) and meter >= meter_max():
 					start_move("super")
 				elif inp.get("dash", false) and dash_cd <= 0:
 					state = "dash"; dash_t = Feel.DASH_TIME; dash_cd = Feel.DASH_COOLDOWN
@@ -234,7 +248,8 @@ func _try_chase() -> bool:
 ## 命中時由 main 呼叫：累積能量、上挑開啟追擊窗、空中命中滯空。
 func on_hit_confirm(target: Node2D, prof: Dictionary, hang: bool) -> void:
 	if move_name != "super":
-		meter = minf(Feel.METER_MAX, meter + float(prof.get("meter", Feel.METER_GAIN)))
+		meter = minf(meter_max(), meter + float(prof.get("meter", Feel.METER_GAIN)) * (1.0 + _m("meter_gain")))
+	_event("hit", target)
 	if prof.get("chase", false):
 		chase_t = Feel.CHASE_WINDOW
 		chase_target = target
@@ -298,9 +313,9 @@ func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
 		combo_hits = 0; combo_damage = 0        # 新的連段
 	combo_hits += 1
 	_cancel_action()
-	hp = max(0, hp - _combo_damage(float(prof.damage) * mult))
+	hp = max(0, hp - _combo_damage(float(prof.damage) * mult * (1.0 + _m("dmg_taken"))))
 	flash = Feel.FLASH_TIME
-	meter = minf(Feel.METER_MAX, meter + float(prof.get("meter", Feel.METER_GAIN)) * Feel.METER_GAIN_ON_HURT)
+	meter = minf(meter_max(), meter + float(prof.get("meter", Feel.METER_GAIN)) * Feel.METER_GAIN_ON_HURT)
 	if prof.get("slam", false): slam_pending = true
 	var kb: Vector2 = prof.knockback * mult * Tune.kb_mul
 	var can_hang: bool = prof.get("hang", false) and (prof.get("ignore_limit", false) or juggle_hits <= Feel.AIR_JUGGLE_LIMIT)
@@ -349,7 +364,9 @@ func _tick_hurt(dt: float) -> void:
 		"hurt":
 			velocity.x = move_toward(velocity.x, 0, Feel.DUMMY_FRICTION * dt)
 			stun_t -= dt
-			if stun_t <= 0: state = "idle"; combo_hits = 0; combo_damage = 0
+			if stun_t <= 0:
+				state = "idle"; combo_hits = 0; combo_damage = 0
+				invuln_t = maxf(invuln_t, _m("invuln"))
 		"launched":
 			airtime += dt
 		"down":
@@ -362,7 +379,7 @@ func _tick_hurt(dt: float) -> void:
 			down_t -= dt
 			if down_t <= 0:
 				state = "idle"
-				invuln_t = Feel.WAKEUP_INVULN
+				invuln_t = Feel.WAKEUP_INVULN + _m("invuln")
 	velocity.y += Tune.gravity * dt * (Tune.hang_gravity if hang_t > 0 else 1.0)
 	hang_t -= dt
 	_slide()
@@ -405,8 +422,10 @@ func start_move(name: String) -> void:
 		if opponent != null and is_on_floor(): _face_opponent()
 		elif _last_mx != 0 and is_on_floor(): facing = 1 if _last_mx > 0 else -1
 	if m.has("cost"):
-		if meter < float(m.cost): return
+		var cost: float = minf(float(m.cost), meter_max())
+		if meter < cost: return
 		meter = 0.0
+	move_start_x = global_position.x
 	move = m
 	move_name = name
 	move_t = 0.0
@@ -425,6 +444,7 @@ func charge_ratio() -> float:
 	return clampf(charge_t / Feel.HEAVY_CHARGE_MAX, 0.0, 1.0)
 
 func _tick_attack(dt: float, inp: Dictionary) -> void:
+	dt *= 1.0 + _m("atk_speed")
 	var prev_t := move_t
 	if charging and move_t >= float(move.charge.hold_at):
 		move_t = move.charge.hold_at
@@ -447,6 +467,9 @@ func _tick_attack(dt: float, inp: Dictionary) -> void:
 		velocity = Vector2(sv.x * facing, sv.y)
 	elif is_on_floor() and not lunged:
 		velocity.x = move_toward(velocity.x, 0, Feel.ATTACK_FRICTION * dt)
+	if mods != null and not charging:
+		if prev_t < float(move.active.x) and move_t >= float(move.active.x): _event("active")
+		if prev_t <= float(move.active.y) and move_t > float(move.active.y): _event("active_end")
 	for h in current_hitboxes():
 		game.check_hit(self, h.rect, h.hit, hit_ids[h.seg], 1.0 + Feel.HEAVY_CHARGE_BONUS * charge_ratio())
 	if not move.is_empty() and prev_t <= float(move.active.y) and move_t > float(move.active.y) and not charging:
@@ -459,7 +482,7 @@ func _tick_attack(dt: float, inp: Dictionary) -> void:
 		move = {}; move_name = ""
 		_try_chase()
 		return
-	if inp.get("super", false) and meter >= Feel.METER_MAX and move_name != "super":
+	if inp.get("super", false) and meter >= meter_max() and move_name != "super":
 		start_move("super"); return
 	# 取消時間窗：J 接 next、上+J 接 next_up、K 接 next_heavy
 	var w = Feel.CANCEL.get(move_name)
@@ -476,6 +499,7 @@ func _tick_attack(dt: float, inp: Dictionary) -> void:
 	# 空中招式落地立即中斷，正常落地
 	if move.get("air", false) and is_on_floor() and move_t > 0.03:
 		if move_name == "slam": game.add_shake(6.0)
+		_event("land")
 		_sfx("land")
 		state = "idle"; move = {}; move_name = ""
 		land_t = Feel.LAND_TIME

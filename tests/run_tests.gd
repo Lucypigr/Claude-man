@@ -72,6 +72,18 @@ func _init() -> void:
 	await _run_street("M06 GAME OVER 與重新開始", t_street_gameover)
 	await _run_street("M06 打完所有區段顯示 STAGE CLEAR", t_street_clear)
 	await _run_street("M06 效能：5 名敵人同時在場的邏輯耗時", t_street_perf)
+	# ---- M07 ----
+	await _run_menu("M07 seed：同一 seed 路線與抽卡相同、不同 seed 不同、難度逐街提高", t_run_seed)
+	await _run_menu("M07 三選一：不重複、達上限不再出現、可選數不足時照樣運作", t_run_offer_rules)
+	await _run_menu("M07 稀有度機率分布（大量抽樣）", t_run_rarity)
+	await _run_run("M07 強化效果：數值類（攻擊/攻速/血量/移速/能量）與疊加", t_run_stats)
+	await _run_run("M07 強化效果：機制與風險型（吸血/連擊/無敵/超載/玻璃大砲/狂戰士）", t_run_mechanics)
+	await _run_run("M07 強化效果：招式強化（震波/爆炸/殘影/衝擊波）從實際招式觸發並造成傷害", t_run_move_fx)
+	await _run_run("M07 隔離：肉鴿強化不影響 1v1 對戰與訓練場數值", t_run_isolation)
+	await _run_run("M07 金錢掉落、商店回血與重抽", t_run_shop)
+	await _run_run("M07 存檔與讀檔：重新整理後繼續（含選卡中途）", t_run_save_load)
+	await _run_run("M07 死亡結算：顯示 seed、清除存檔、再來一局", t_run_death)
+	await _run_menu("M07 從主選單開始一局並打完 3 條街通關（選卡、商店、過場、結算）", t_run_full_clear)
 	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -1324,4 +1336,448 @@ func t_street_perf():
 	var avg := float(total) / n / 1000.0
 	print("    街頭效能（%d 名以上敵人，%d 幀）：邏輯平均 %.3f ms / 最高 %.3f ms" % [4, n, avg, mx / 1000.0])
 	if avg > 3.0: return "邏輯平均 %.2f ms 太慢" % avg
+	return ""
+
+
+# ================= M07 肉鴿 =================
+func _run_run(name: String, f: Callable) -> void:
+	RunState.clear_save()
+	if main: main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	main.start_run("777")
+	p = main.player; e = null; d = null
+	st = main.street_ctl
+	p.scripted = true
+	var err = await f.call()
+	RunState.clear_save()
+	if err == null or err == "":
+		passed += 1; print("PASS  ", name)
+	else:
+		failed += 1; print("FAIL  ", name, "  -> ", err)
+
+func t_run_seed():
+	var a := JSON.stringify(RunState.generate_plan(123))
+	if a != JSON.stringify(RunState.generate_plan(123)): return "同一 seed 路線不同"
+	var seen := {}
+	for sd in range(1, 21): seen[JSON.stringify(RunState.generate_plan(sd))] = true
+	if seen.size() < 18: return "20 個 seed 只有 %d 種路線" % seen.size()
+	var r1 := RunState.new_run(55); var r2 := RunState.new_run(55)
+	for i in 6:
+		if r1.roll_offer() != r2.roll_offer(): return "同一 seed 第 %d 次抽卡不同" % (i + 1)
+	var plan := RunState.generate_plan(9)
+	if plan.size() != RunData.STREETS.size(): return "街數錯誤 %d" % plan.size()
+	var prev_hp := 0.0; var prev_n := 0.0
+	for k in plan.size():
+		var cfg: Dictionary = RunData.STREETS[k]
+		var n: int = plan[k].sections.size()
+		if n < cfg.sections.x or n > cfg.sections.y: return "第 %d 條街區段數 %d 不在範圍" % [k + 1, n]
+		if plan[k].hp_mul < prev_hp: return "敵人血量倍率沒有逐街提高"
+		prev_hp = plan[k].hp_mul
+		var tot := 0
+		for sec in plan[k].sections:
+			for w in sec.waves:
+				tot += w.size()
+				for i in range(1, w.size()):
+					if w[i].delay < w[i - 1].delay: return "波次沒有依出場時間排序"
+		var avg := float(tot) / n
+		if avg < prev_n * 0.9: return "第 %d 條街平均敵人數 %.1f 比前一條少" % [k + 1, avg]
+		prev_n = avg
+	print("    每條街平均敵人數逐街提高；20 個 seed 產生 %d 種路線" % seen.size())
+	return ""
+
+func t_run_offer_rules():
+	var r := RunState.new_run(1)
+	for i in 2000:
+		var o := r.roll_offer()
+		if o.size() != 3: return "抽卡數量 %d" % o.size()
+		if o[0] == o[1] or o[1] == o[2] or o[0] == o[2]: return "三張卡重複：%s" % str(o)
+	r.upgrades["power"] = UpgradeData.UPGRADES.power.max
+	r.upgrades["berserk"] = 1
+	for i in 1000:
+		var o := r.roll_offer()
+		if "power" in o or "berserk" in o: return "已達上限的強化仍出現"
+	if r.take("power"): return "超過上限仍能取得"
+	var r2 := RunState.new_run(2)
+	for id in UpgradeData.UPGRADES: r2.upgrades[id] = UpgradeData.UPGRADES[id].max
+	r2.upgrades.erase("haste"); r2.upgrades.erase("swift")
+	var o2 := r2.roll_offer()
+	if o2.size() != 2 or not ("haste" in o2 and "swift" in o2): return "剩兩種可選時應只出兩張：%s" % str(o2)
+	if UpgradeData.UPGRADES.size() < 15: return "強化種類只有 %d 種" % UpgradeData.UPGRADES.size()
+	return ""
+
+func t_run_rarity():
+	var r := RunState.new_run(31337)
+	var counts := {}
+	var N := 30000
+	for i in N:
+		var o := r.roll_offer(1)
+		var rar: String = UpgradeData.UPGRADES[o[0]].rarity
+		counts[rar] = counts.get(rar, 0) + 1
+	var total_w := 0.0
+	var by := {}
+	for id in UpgradeData.UPGRADES:
+		var rar: String = UpgradeData.UPGRADES[id].rarity
+		by[rar] = by.get(rar, 0.0) + float(UpgradeData.RARITY[rar].weight)
+		total_w += float(UpgradeData.RARITY[rar].weight)
+	var msg := []
+	for rar in by:
+		var want: float = by[rar] / total_w
+		var got: float = float(counts.get(rar, 0)) / N
+		msg.append("%s 期望 %.1f%% 實際 %.1f%%" % [rar, want * 100, got * 100])
+		if absf(got - want) > 0.015: return "稀有度 %s 機率偏差太大（期望 %.3f 實際 %.3f）" % [rar, want, got]
+	print("    " + "，".join(msg))
+	return ""
+
+## 對一名新生成的敵人打一下 hit_name，回傳造成的傷害。
+func _dmg(hit_name := "light") -> int:
+	var m: Node2D = st.spawn("grunt", "right")
+	m.position = Vector2(p.position.x + 80, 620)
+	m.max_hp = 1000; m.hp = 1000
+	await step(1)
+	m.state = "idle"; m.combo_hits = 0; m.combo_damage = 0; m.invuln_t = 0
+	var before: int = m.hp
+	main.check_hit(p, m.hurtbox(), hit_name, [], 1.0)
+	var dmg: int = before - m.hp
+	main.actors.erase(m); st.mobs.erase(m); m.queue_free()
+	return dmg
+
+func _give(id: String, n := 1) -> void:
+	for i in n: main.run.take(id)
+	main.run_ctl.apply_stats()
+
+func t_run_stats():
+	p.position.x = 320
+	await step(2)
+	var base: int = await _dmg("heavy")
+	_give("power")
+	var d1: int = await _dmg("heavy")
+	_give("power")
+	var d2: int = await _dmg("heavy")
+	if absi(d1 - int(round(base * 1.15))) > 1 or absi(d2 - int(round(base * 1.30))) > 1: return "攻擊力 1/2 層：%d → %d / %d" % [base, d1, d2]
+	# 攻速
+	p.state = "idle"; p.move = {}
+	_give("haste")
+	main.hitstop = 0.0
+	p.start_move("jab1")
+	await step(1)
+	var dt := 1.0 / 60.0
+	if absf(p.move_t - dt * 1.10) > 0.002: return "攻速：一幀前進 %.4f（期望 %.4f）" % [p.move_t, dt * 1.1]
+	await step(40)
+	# 最大血量（並回血）
+	p.hp = 100
+	_give("vitality", 2)
+	if p.max_hp != Feel.FIGHTER_HP + 50 or p.hp != 150: return "強壯 2 層：最大血量 %d 血量 %d" % [p.max_hp, p.hp]
+	# 移動速度
+	_give("swift")
+	p.position.x = 900
+	await step(40, {"right": true})
+	if absf(p.velocity.x - Feel.RUN_SPEED * 1.12) > 2: return "移速：%.1f（期望 %.1f）" % [p.velocity.x, Feel.RUN_SPEED * 1.12]
+	await step(10)
+	# 能量獲得
+	p.meter = 0
+	p.on_hit_confirm(p, Feel.HIT.light, false)
+	var m0: float = p.meter
+	_give("focus", 2)
+	p.meter = 0
+	p.on_hit_confirm(p, Feel.HIT.light, false)
+	if absf(p.meter - m0 * 1.6) > 0.01: return "能量 2 層：%.2f → %.2f" % [m0, p.meter]
+	return ""
+
+func t_run_mechanics():
+	p.position.x = 320
+	await step(2)
+	var base: int = await _dmg("heavy")
+	# 吸血
+	_give("vampire")
+	p.hp = 50
+	var m: Node2D = st.spawn("grunt", "right")
+	m.position = Vector2(500, 620)
+	await step(2)
+	m.hp = 1
+	main.check_hit(p, m.hurtbox(), "light", [], 1.0)
+	await step(20)
+	if p.hp != 54: return "吸血：擊倒後血量 %d（期望 54）" % p.hp
+	await step(80)
+	# 連擊狂熱：連段 10 段時 +15%
+	_give("momentum")
+	st.combo = 10; st.combo_t = 5.0
+	var dc: int = await _dmg("heavy")
+	st.combo = 0
+	if absi(dc - int(round(base * 1.15))) > 1: return "連擊狂熱：%d → %d" % [base, dc]
+	# 閃避本能：受擊結束後無敵
+	_give("guardian")
+	p.hp = 150; p.state = "idle"; p.invuln_t = 0
+	p.take_hit(1, Feel.HIT.light, 1.0)
+	var ok := await wait_until(func(): return p.state != "hurt", 120)
+	if not ok or p.invuln_t < 0.3: return "閃避本能：受擊後無敵 %.2f" % p.invuln_t
+	await step(30)
+	# 超載：必殺所需能量 -20%，80 能量即可放
+	_give("overdrive")
+	if absf(p.meter_max() - 80.0) > 0.01: return "超載：能量上限 %.1f" % p.meter_max()
+	p.meter = 80; p.state = "idle"
+	await step(1, {"super": true})
+	await step(1)
+	if p.move_name != "super": return "超載：80 能量沒有放出必殺（%s）" % p.state
+	await step(90)
+	main.run.upgrades.erase("overdrive"); main.run.upgrades.erase("momentum"); main.run.upgrades.erase("guardian"); main.run.upgrades.erase("vampire")
+	main.run_ctl.apply_stats()
+	# 玻璃大砲（風險）：傷害 +35%、最大血量 -20%
+	_give("glass")
+	var dg: int = await _dmg("heavy")
+	if absi(dg - int(round(base * 1.35))) > 1: return "玻璃大砲傷害：%d → %d" % [base, dg]
+	if p.max_hp != 120 or p.hp > 120: return "玻璃大砲代價：最大血量 %d 血量 %d" % [p.max_hp, p.hp]
+	main.run.upgrades.erase("glass"); main.run_ctl.apply_stats()
+	# 狂戰士：低血量傷害 +50%，受傷 +15%
+	_give("berserk")
+	p.hp = p.max_hp
+	var hi: int = await _dmg("heavy")
+	p.hp = 40
+	var lo: int = await _dmg("heavy")
+	if hi != base or absi(lo - int(round(base * 1.5))) > 1: return "狂戰士：滿血 %d 低血 %d（基準 %d）" % [hi, lo, base]
+	p.hp = 150; p.state = "idle"; p.combo_hits = 0; p.combo_damage = 0; p.invuln_t = 0
+	p.take_hit(1, Feel.HIT.heavy, 1.0)
+	var taken: int = 150 - p.hp
+	var expect := int(round(Feel.HIT.heavy.damage * Feel.combo_scale(1) * 1.15))
+	if absi(taken - expect) > 1: return "狂戰士代價：受傷 %d（期望 %d）" % [taken, expect]
+	return ""
+
+func _mob_at(x: float) -> Node2D:
+	var m: Node2D = st.spawn("grunt", "right")
+	m.position = Vector2(x, 620)
+	m.max_hp = 500; m.hp = 500
+	m.controller = null          # 不動的標靶，避免雜兵 AI 走位造成測試不穩定
+	return m
+
+func t_run_move_fx():
+	var rc = main.run_ctl
+	# 旋風震波：迴旋踢判定外 300px 的敵人會被震波打到
+	_give("spin_wave")
+	p.position = Vector2(320, 620); p.facing = 1
+	await step(2)
+	var far := _mob_at(650)
+	await step(2)
+	p.start_move("spin")
+	await step(60)
+	if rc.fx_hits < 1 or far.hp >= 500: return "震波沒有命中遠處敵人（fx %d，血 %d）" % [rc.fx_hits, far.hp]
+	main.actors.erase(far); st.mobs.erase(far); far.queue_free()
+	await step(60)
+	# 爆裂上挑：上挑命中時爆炸波及旁邊的敵人
+	_give("launch_blast")
+	var n0: int = rc.fx_hits
+	p.position = Vector2(320, 620); p.facing = 1; p.state = "idle"
+	var a := _mob_at(390)
+	var b := _mob_at(450)
+	await step(2)
+	p.start_move("launcher")
+	await step(30)
+	if rc.fx_hits <= n0 or b.hp >= 500: return "上挑爆炸沒有波及旁邊敵人（fx %d→%d）" % [n0, rc.fx_hits]
+	for m in [a, b]: main.actors.erase(m); st.mobs.erase(m); m.queue_free()
+	await step(90)
+	# 殘影斬：衝刺斬結束後路徑留下傷害區，多次命中路徑上的敵人
+	_give("slash_ghost")
+	p.position = Vector2(320, 620); p.facing = 1; p.state = "idle"
+	await step(2)
+	p.start_move("dash_slash")
+	await step(8)
+	var g := _mob_at(380)       # 衝刺斬已經過去後才出現在路徑上
+	n0 = rc.fx_hits
+	await step(40)
+	if rc.fx_hits - n0 < 1 or g.hp >= 500: return "殘影沒有傷害路徑上的敵人（fx +%d）" % (rc.fx_hits - n0)
+	main.actors.erase(g); st.mobs.erase(g); g.queue_free()
+	await step(60)
+	# 震地：從空中下砸落地，兩側的敵人被衝擊波打到
+	_give("slam_quake", 2)
+	p.position = Vector2(700, 380); p.velocity = Vector2.ZERO; p.state = "air"; p.facing = 1
+	var l := _mob_at(420)
+	var r := _mob_at(1000)
+	await step(1)
+	p.start_move("slam")
+	n0 = rc.fx_hits
+	var ok := await wait_until(func(): return p.is_on_floor() and p.state != "attack", 120)
+	await step(40)
+	if not ok: return "下砸沒有落地"
+	if l.hp >= 500 or r.hp >= 500: return "衝擊波沒有打到兩側敵人（左 %d 右 %d）" % [l.hp, r.hp]
+	var e2: Array = main.run.fx_for("slam:land")
+	if e2.size() != 1 or e2[0].damage != 13.0: return "震地 2 層傷害應為 13（%s）" % str(e2)
+	return ""
+
+func t_run_isolation():
+	# 先量 1v1 基準傷害
+	main.start_versus("normal")
+	p = main.player
+	await step(2)
+	var pv: Node2D = main.player; var ev: Node2D = main.enemy
+	p = pv
+	main.match_ctl.state = "fight"
+	var h0: int = ev.hp
+	main.check_hit(pv, ev.hurtbox(), "heavy", [], 1.0)
+	var base: int = h0 - ev.hp
+	# 回到肉鴿拿滿強化
+	main.start_run("5")
+	p = main.player; st = main.street_ctl; p.scripted = true
+	for id in ["power", "glass", "berserk", "swift", "overdrive", "vitality"]:
+		for i in UpgradeData.UPGRADES[id].max: main.run.take(id)
+	main.run_ctl.apply_stats()
+	if p.mods == null: return "肉鴿玩家沒有修飾器"
+	main.start_versus("normal")
+	p = main.player
+	await step(2)
+	pv = main.player; ev = main.enemy; p = pv
+	main.match_ctl.state = "fight"
+	if pv.mods != null: return "1v1 玩家帶有肉鴿修飾器"
+	if pv.max_hp != Feel.FIGHTER_HP or absf(pv.meter_max() - Feel.METER_MAX) > 0.01: return "1v1 玩家血量/能量上限被改動"
+	h0 = ev.hp
+	main.check_hit(pv, ev.hurtbox(), "heavy", [], 1.0)
+	if h0 - ev.hp != base: return "1v1 傷害被改動（%d → %d）" % [base, h0 - ev.hp]
+	main.start_training()
+	p = main.player
+	await step(2)
+	if main.player.mods != null or main.run != null: return "訓練場帶有肉鴿狀態"
+	if Moves.DATA.jab1.end != 0.38 or Feel.HIT.heavy.damage != 18: return "原始招式資料被改動"
+	return ""
+
+func t_run_shop():
+	# 擊倒掉落金錢並自動吸到玩家身上
+	await _enter_section()
+	var m0: int = main.run.money
+	var ok := false
+	for i in 400:
+		p.hp = p.max_hp
+		if i % 20 == 0: await _kill_all()
+		await step()
+		if main.run.money > m0: ok = true; break
+	if not ok: return "擊倒敵人沒有拿到金錢"
+	# 商店
+	main.run.money = 100
+	main.run.phase = "shop"
+	main.run.section_i = main.run.sections_in_street()
+	p.hp = 60
+	main.run_ui.show_shop(main.run)
+	if not main.run_ui.panels.shop.visible: return "商店沒有顯示"
+	main.run_ui.shop_btns.heal.pressed.emit()
+	if p.hp != 100 or main.run.money != 70: return "回血：血量 %d 金錢 %d" % [p.hp, main.run.money]
+	main.run_ui.shop_btns.reroll.pressed.emit()
+	if main.run.rerolls != 1 or main.run.money != 45: return "買重抽：次數 %d 金錢 %d" % [main.run.rerolls, main.run.money]
+	main.run.money = 10
+	main.run_ui.show_shop(main.run)
+	if not main.run_ui.shop_btns.heal.disabled: return "錢不夠時按鈕應停用"
+	if main.run_ctl.buy("heal"): return "錢不夠仍買得到"
+	# 選卡時使用重抽
+	main.run.phase = "pick"; main.run.pending_offer = []
+	main.run_ui.hide_shop()
+	main.run_ctl._open_pick()
+	var before: Array = main.run.pending_offer.duplicate()
+	var n: int = main.run.offer_n
+	if not main.run_ui.btn_reroll.visible: return "有重抽次數時應顯示 REROLL"
+	main.run_ui.btn_reroll.pressed.emit()
+	if main.run.rerolls != 0 or main.run.offer_n != n + 1: return "重抽沒有消耗次數或重新抽卡"
+	if main.run_ui.btn_reroll.visible: return "重抽用完應隱藏按鈕"
+	print("    重抽前 %s → 重抽後 %s" % [str(before), str(main.run.pending_offer)])
+	return ""
+
+func t_run_save_load():
+	if not RunState.has_save(): return "開局沒有建立存檔"
+	main.run.money = 33
+	await _enter_section()
+	if not await _clear_section(): return "第一區沒有清空"
+	await step(2)
+	if not main.run_ui.panels.cards.visible or main.run.phase != "pick": return "清空區段沒有跳出強化卡"
+	if not main.paused: return "選卡時遊戲沒有暫停"
+	var saved_offer: Array = main.run.pending_offer.duplicate()
+	# 選卡中途重新整理
+	var seed_v: int = main.run.seed_value
+	main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	if not main.run_ui.btn_continue.visible and RunState.has_save():
+		main.open_street_menu()
+	main.open_street_menu()
+	if not main.run_ui.btn_continue.visible: return "主選單 STREET 沒有 CONTINUE"
+	main.run_ui.btn_continue.pressed.emit()
+	await process_frame
+	if main.run == null or main.run.seed_value != seed_v: return "讀檔後 seed 不同"
+	if not main.run_ui.panels.cards.visible or main.run.pending_offer != saved_offer: return "讀檔後沒有回到同一組強化卡"
+	main.run_ui.card_buttons[1].pressed.emit()
+	var picked: String = saved_offer[1]
+	if main.run.stacks(picked) != 1 or main.paused: return "選卡後沒有取得強化或沒有恢復遊戲"
+	p = main.player; st = main.street_ctl; p.scripted = true
+	p.hp = 77
+	main.run_ctl.save()
+	var money_saved: int = main.run.money
+	# 戰鬥中重新整理
+	main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	if not main.continue_run(): return "讀檔失敗"
+	p = main.player; st = main.street_ctl; p.scripted = true
+	if main.run.stacks(picked) != 1 or main.run.money != money_saved: return "讀檔後強化或金錢不對"
+	if main.run.section_i != 1 or st.section_i != 1: return "讀檔後區段不對（%d / %d）" % [main.run.section_i, st.section_i]
+	if p.hp != mini(77, p.max_hp): return "讀檔後血量 %d" % p.hp
+	if p.position.x >= float(st.layout.sections[1].x0): return "讀檔後玩家應在第二區前"
+	if JSON.stringify(st.layout.sections[1].waves) != JSON.stringify(RunState.generate_plan(seed_v)[0].sections[1].waves): return "讀檔後區段內容與 seed 不一致"
+	await _enter_section()
+	if st.state != "locked": return "讀檔後走進第二區沒有鎖定"
+	return ""
+
+func t_run_death():
+	await _enter_section()
+	main.run.kills = 3
+	p.hp = 1
+	p.take_hit(1, Feel.HIT.heavy, 1.0)
+	var ok := await wait_until(func(): return main.run_ui.panels.result.visible, 300)
+	if not ok: return "死亡後沒有結算畫面"
+	if RunState.has_save(): return "死亡後存檔沒有清除"
+	var txt: String = main.run_ui.result_text.text
+	if not (str(main.run.seed_value) in txt) or main.run_ui.result_title.text != "GAME OVER": return "結算缺少 seed 或標題（%s）" % txt
+	if main.run.kills < 3: return "擊倒數不對"
+	var old_seed: int = main.run.seed_value
+	main.menus._first_button(main.run_ui.panels.result).pressed.emit()       # NEW RUN
+	await process_frame
+	if main.run == null or main.run.street_i != 0 or main.run.kills != 0 or main.player.hp != main.player.max_hp: return "再來一局沒有重置"
+	if main.run_ui.panels.result.visible: return "再來一局後結算沒有關閉"
+	print("    死亡 seed %d → 新局 seed %d" % [old_seed, main.run.seed_value])
+	return ""
+
+func t_run_full_clear():
+	RunState.clear_save()
+	# 主選單 STREET → NEW RUN（指定 seed）
+	var street_btn: Button = null
+	for b in main.menus.panels.main.find_children("*", "Button", true, false):
+		if b.text == "STREET": street_btn = b
+	street_btn.pressed.emit()
+	if not main.run_ui.panels.setup.visible: return "STREET 沒有開啟肉鴿選單"
+	main.run_ui.seed_edit.text = "2026"
+	main.run_ui.seed_edit.text_submitted.emit("2026")
+	await process_frame
+	if main.run == null or main.run.seed_value != 2026: return "指定 seed 開局失敗"
+	p = main.player; st = main.street_ctl; p.scripted = true
+	var picks := 0; var shops := 0; var transitions := 0
+	for k in main.run.plan.size():
+		for i in main.run.sections_in_street():
+			await _enter_section()
+			if not await _clear_section(): return "街 %d 區 %d 沒有清空" % [k + 1, i + 1]
+			await step(2)
+			if not main.run_ui.panels.cards.visible: return "街 %d 區 %d 清空後沒有強化卡" % [k + 1, i + 1]
+			main.run_ui.card_buttons[0].pressed.emit(); picks += 1
+			await step(2)
+		if k < main.run.plan.size() - 1:
+			if not main.run_ui.panels.shop.visible: return "第 %d 條街結束沒有商店" % (k + 1)
+			shops += 1
+			main.run_ctl.leave_shop()
+			if main.run_ctl.transition_t <= 0: return "沒有街道過場"
+			transitions += 1
+			for f in 400:
+				await process_frame
+				if not main.paused: break
+			if main.paused: return "過場結束沒有恢復遊戲"
+			if main.run.street_i != k + 1 or st.section_i != 0: return "沒有進入下一條街"
+	if not main.run_ui.panels.result.visible or main.run_ui.result_title.text != "RUN CLEAR": return "通關沒有結算畫面"
+	if RunState.has_save(): return "通關後存檔沒有清除"
+	if main.run.pick_order.size() != picks: return "強化數量不對"
+	print("    通關：選卡 %d 次、商店 %d 次、過場 %d 次、擊倒 %d" % [picks, shops, transitions, main.run.kills])
+	main.menus._first_button(main.run_ui.panels.result).get_parent().get_parent().get_child(-1)
 	return ""

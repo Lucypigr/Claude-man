@@ -96,3 +96,21 @@
 - 背景街頭主題：高樓天際線、霓虹招牌店面、路燈、車道線；圖層以 1600px 無縫循環＋視差
 - 主選單新增 STREET；修正：雜兵在打擊停頓中按的攻擊被延後出手、權杖已歸還造成同時 3 名出招
 - 測試：run_tests.gd 57/57（新增街頭 9 項）；street_bot.gd 自動通關 6/6；ai_matches problems=0（新手 vs 困難驗收改為 12 場、≤5 勝）
+
+## 2026-12-20 M07：街頭肉鴿循環（Roguelike Run）
+- 還原點：commit 9b765be（M07 開始前檢查點，內容同 M06 的 18f1c0a）
+- 主選單 STREET → 肉鴿選單（CONTINUE／NEW RUN／指定 SEED）；M06 固定關卡保留為 main.start_street()（測試與相容）
+- 一局 = 3 條街（DOWNTOWN 3 區、BACK ALLEY 3–4 區、DOCKS 4 區），區段從 StreetData.STAGES 全部區段依敵人數分 5 階抽選，
+  街內由易到難；逐街提高敵人血量（1.0/1.25/1.55）、攻擊（1.0/1.15/1.3）、每波追加敵人、衝撞型比例
+- seed：路線由 seed 用獨立亂數產生（存檔只存 seed，讀檔時重新產生）；抽卡用 seed＋第幾次抽卡決定，與戰鬥亂數無關
+- 強化節奏：每清完一個區段三選一（一局約 10 次）。理由：每條街只選一次只有 3 張，構築變化太少；
+  每區一次讓一條街內就感受到成長，也讓「招式強化」有機會疊到第 2 層
+- 強化 15 種（data/upgrades.gd）：數值 5、招式強化 4（迴旋踢震波、上挑爆炸、衝刺斬殘影、下砸衝擊波）、機制 4、風險 2；
+  稀有度 普通/稀有/傳說 權重 60/30/10；三張不重複；達上限不再出現；街尾商店：回血 $30、重抽 $25
+- 修飾器：fighter.mods（RunState）只在肉鴿玩家身上；攻速縮放出招時間、移速、能量獲得、必殺所需能量（meter_max()）、
+  受傷倍率、受擊/起身無敵；傷害倍率在 main.check_hit 套用；招式強化由 fighter 發出 active/active_end/hit/land 事件，scripts/run.gd 產生判定
+- 存檔 user://street_run.json：每次選卡/商店/進新街時寫入（含選卡中途的三張卡），死亡或通關清除
+- 新檔：data/run.gd、data/upgrades.gd、scripts/run_state.gd、scripts/run.gd、scripts/run_ui.gd、tests/run_bot.gd、tests/shots_m07.gd
+- assets/ui_font.otf 重新產生（Noto Sans CJK TC Bold，舊字集＋所有 .gd 用到的字，pyftsubset --font-number=3 --layout-features='*'）
+- 測試：run_tests.gd 68/68（新增 M07 11 項）；run_bot.gd 6 局隨機 seed：通關 5、死亡 1、problems=0；street_bot 3/3；ai_matches problems=0
+- CI 新增「肉鴿多局自動遊玩」（3 局）

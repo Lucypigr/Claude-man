@@ -61,14 +61,45 @@ const STAGES := {
 			]},
 		],
 	},
+	# M07：額外的區段（只用於肉鴿抽選池；M06 的 STREET 測試仍用 street1）
+	"alley": {
+		"name": "BACK ALLEY",
+		"sections": [
+			{"width": 1280, "waves": [
+				[{"type": "grunt", "side": "left", "delay": 0.0}, {"type": "grunt", "side": "right", "delay": 0.4}],
+				[{"type": "charger", "side": "right", "delay": 0.0}],
+			]},
+			{"width": 1400, "waves": [
+				[{"type": "grunt", "side": "right", "delay": 0.0}, {"type": "grunt", "side": "right", "delay": 0.4}, {"type": "grunt", "side": "right", "delay": 0.8}],
+				[{"type": "charger", "side": "left", "delay": 0.0}, {"type": "grunt", "side": "right", "delay": 0.5}],
+			]},
+			{"width": 1280, "waves": [
+				[{"type": "charger", "side": "right", "delay": 0.0}, {"type": "grunt", "side": "left", "delay": 0.3}, {"type": "grunt", "side": "left", "delay": 0.7}],
+				[{"type": "grunt", "side": "right", "delay": 0.0}, {"type": "grunt", "side": "left", "delay": 0.2}, {"type": "charger", "side": "right", "delay": 0.9}],
+				[{"type": "grunt", "side": "left", "delay": 0.0}, {"type": "grunt", "side": "right", "delay": 0.0}],
+			]},
+			{"width": 1400, "waves": [
+				[{"type": "grunt", "side": "left", "delay": 0.0}, {"type": "grunt", "side": "left", "delay": 0.3}, {"type": "charger", "side": "right", "delay": 0.6}, {"type": "grunt", "side": "right", "delay": 1.0}],
+				[{"type": "charger", "side": "left", "delay": 0.0}, {"type": "charger", "side": "right", "delay": 0.4}, {"type": "grunt", "side": "left", "delay": 0.8}, {"type": "grunt", "side": "right", "delay": 1.2}],
+			]},
+			{"width": 1400, "waves": [
+				[{"type": "grunt", "side": "right", "delay": 0.0}, {"type": "grunt", "side": "right", "delay": 0.2}, {"type": "grunt", "side": "left", "delay": 0.4}, {"type": "grunt", "side": "left", "delay": 0.6}, {"type": "charger", "side": "right", "delay": 1.0}],
+				[{"type": "charger", "side": "left", "delay": 0.0}, {"type": "charger", "side": "right", "delay": 0.0}, {"type": "grunt", "side": "left", "delay": 0.6}, {"type": "grunt", "side": "right", "delay": 0.6}, {"type": "charger", "side": "left", "delay": 1.4}],
+			]},
+		],
+	},
 }
 
 ## 依區段資料算出每個區段在世界中的 x 範圍與關卡總長。
 static func layout(stage_id: String) -> Dictionary:
 	var st: Dictionary = STAGES[stage_id]
+	return layout_from(st.name, st.sections)
+
+## M07：用任意區段陣列（肉鴿隨機組合）算出版面。
+static func layout_from(stage_name: String, sections: Array) -> Dictionary:
 	var x := START_AREA
 	var secs := []
-	for s in st.sections:
+	for s in sections:
 		secs.append({"x0": x, "x1": x + float(s.width), "waves": s.waves})
 		x += float(s.width) + CORRIDOR
-	return {"name": st.name, "sections": secs, "end": x - CORRIDOR + 200.0}
+	return {"name": stage_name, "sections": secs, "end": x - CORRIDOR + 200.0, "hp_mul": 1.0, "dmg_mul": 1.0}

@@ -129,7 +129,7 @@ func _build_main() -> void:
 	v.add_child(sub)
 	var gap := Control.new(); gap.custom_minimum_size = Vector2(0, 20); v.add_child(gap)
 	_center(v, _btn("VERSUS", func(): show_panel("difficulty")))
-	_center(v, _btn("STREET", func(): game.start_street(), Vector2(320, 58), 26, true))
+	_center(v, _btn("STREET", func(): game.open_street_menu(), Vector2(320, 58), 26, true))
 	_center(v, _btn("TRAINING", func(): game.start_training(), Vector2(320, 58), 26, true))
 	_center(v, _btn("SETTINGS", func(): open_settings("main")))
 	version_label = Label.new()

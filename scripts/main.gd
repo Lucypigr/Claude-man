@@ -58,6 +58,10 @@ var _dim_drawn := 0.0
 var street_ctl: Node2D
 var arena_bodies: Array = []
 var stage_id := "street1"
+# ---- M07 ----
+var run: RunState = null     # 進行中的肉鴿一局（null = 非肉鴿模式）
+var run_ctl: Node2D
+var run_ui: Control
 
 func _ready() -> void:
 	_setup_input()
@@ -88,7 +92,7 @@ func _ready() -> void:
 	touch = Node2D.new()
 	touch.set_script(load("res://scripts/touch_controls.gd"))
 	touch.force_show = OS.has_feature("web_android") or OS.has_feature("web_ios") or "--touch" in OS.get_cmdline_user_args()
-	touch.is_ready_fn = func(action): return action != "super" or (player != null and player.meter >= Feel.METER_MAX)
+	touch.is_ready_fn = func(action): return action != "super" or (player != null and player.meter >= player.meter_max())
 	ui.add_child(touch)
 	info = Label.new()
 	info.position = Vector2(16, 4)
@@ -106,6 +110,10 @@ func _ready() -> void:
 	street_ctl.set_script(load("res://scripts/street.gd"))
 	street_ctl.visible = false
 	ui.add_child(street_ctl)
+	run_ctl = Node2D.new()
+	run_ctl.set_script(load("res://scripts/run.gd"))
+	run_ctl.visible = false
+	ui.add_child(run_ctl)
 	flash_rect = ColorRect.new()
 	flash_rect.size = Vector2(1280, 720)
 	flash_rect.color = Color(1, 1, 1, 0)
@@ -116,6 +124,10 @@ func _ready() -> void:
 	menus.game = self
 	add_child(menus)
 	btn_restart = menus.btn_rematch
+	run_ui = Control.new()
+	run_ui.set_script(load("res://scripts/run_ui.gd"))
+	menus.root.add_child(run_ui)
+	run_ui.setup(self, menus)
 	fps_label = Label.new()
 	fps_label.position = Vector2(8, 696)
 	fps_label.add_theme_font_size_override("font_size", 14)
@@ -155,6 +167,7 @@ func flash_white(a := 0.85) -> void:
 	flash = maxf(flash, a)
 
 func go_menu() -> void:
+	run = null                 # 中途回主選單：存檔保留，可從 STREET → CONTINUE 繼續
 	_clear_actors()
 	screen = "menu"
 	paused = false
@@ -169,17 +182,71 @@ func go_menu() -> void:
 
 func start_versus(diff: String) -> void:
 	difficulty = diff
+	run = null
 	set_mode("versus")
 
 func start_training() -> void:
+	run = null
 	set_mode("training")
 
+## M06 固定關卡（測試與相容用）。主選單的 STREET 改走 M07 肉鴿（open_street_menu）。
 func start_street(sid := "street1") -> void:
 	stage_id = sid
+	run = null
 	set_mode("street")
+
+# ---------------- M07 肉鴿 ----------------
+func open_street_menu() -> void:
+	run_ui.show_setup()
+
+## 開新的一局（seed_text 空白 = 隨機）。
+func start_run(seed_text := "") -> void:
+	run = RunState.new_run(RunState.parse_seed(seed_text))
+	set_mode("street")
+
+## 繼續存檔中的一局（重新整理網頁後）。回傳是否成功。
+func continue_run() -> bool:
+	var r := RunState.load_saved()
+	if r == null:
+		run_ui.show_setup(); return false
+	run = r
+	set_mode("street")
+	if r.phase == "pick": run_ctl._open_pick()
+	elif r.phase == "shop":
+		hold(true); run_ui.show_shop(r)
+	return true
+
+## 局內暫停（選強化卡、商店、過場）：遊戲停止但不開暫停選單。
+func hold(on: bool) -> void:
+	paused = on
+	touch.enabled = not on
+
+func on_run_section_cleared(last: bool) -> void:
+	if run != null: run_ctl.section_cleared(last)
+
+func on_mob_killed(m: Node2D) -> void:
+	if run != null: run_ctl.on_kill(m)
+
+func on_fighter_event(f: Node2D, ev: String, move_name: String, target: Node2D) -> void:
+	if run != null and mode == "street": run_ctl.on_fighter_event(f, ev, move_name, target)
+
+## 換下一條街：重建街道，玩家保留血量/能量/強化。
+func rebuild_run_street() -> void:
+	street_ctl.teardown()
+	street_ctl.setup(self, "", run.street_layout())
+	street_ctl.visible = true
+	run_ctl.clear_world()
+	player.position = Vector2(320, FLOOR_Y)
+	player.velocity = Vector2.ZERO
+	player.state = "idle"
+	actors = [player]
+	camera.position = Vector2(640, 360)
 
 ## 街頭模式結束（過關或血量歸零）：延遲一下再顯示按鈕。
 func on_street_over(cleared: bool) -> void:
+	if run != null:
+		if not cleared: run_ctl.finish(false)
+		return
 	get_tree().create_timer(1.4, true, true).timeout.connect(func():
 		if mode == "street": menus.show_street_over(cleared))
 
@@ -200,22 +267,27 @@ func pause_game() -> void:
 	touch.enabled = false
 	sfx("ui_open")
 	menus.show_panel("pause")
+	if run != null and mode == "street": run_ui.show_owned(run)
 
 func resume_game() -> void:
 	paused = false
 	touch.enabled = true
 	sfx("ui_close")
 	menus.show_panel("")
+	run_ui.show_owned(null)
 
 func restart_current() -> void:
 	paused = false
 	touch.enabled = true
 	menus.show_panel("")
 	if mode == "versus": restart_match()
+	elif mode == "street" and run != null: start_run(str(run.seed_value))     # 肉鴿：同 seed 重新開始
 	else: set_mode(mode)      # 訓練場、街頭模式：重新開始
 
 func _clear_actors() -> void:
 	if street_ctl and street_ctl.visible: street_ctl.teardown()
+	if run_ctl: run_ctl.teardown()
+	if run_ui: run_ui.hide_all(); run_ui.show_owned(null)
 	for b in arena_bodies: b.collision_layer = 1
 	camera.position = Vector2(640, 360)
 	bg.set_theme("arena")
@@ -298,9 +370,24 @@ func set_mode(m: String) -> void:
 		player.opponent = null                             # 多敵人：面向依輸入
 		actors = [player]
 		targets = []
-		street_ctl.setup(self, stage_id)
 		bg.set_theme("street")
 		camera.position = Vector2(640, 360)
+		if run != null:
+			street_ctl.setup(self, "", run.street_layout())
+			run_ctl.setup(self, run)
+			player.max_hp = Feel.FIGHTER_HP
+			run_ctl.apply_stats()
+			player.hp = player.max_hp if run.hp <= 0 else mini(run.hp, player.max_hp)
+			player.meter = minf(run.meter, player.meter_max())
+			if run.section_i > 0:              # 讀檔：從下一個區段前的通道開始
+				street_ctl.section_i = mini(run.section_i, street_ctl.layout.sections.size())
+				var si: int = mini(run.section_i, street_ctl.layout.sections.size() - 1)
+				player.position.x = float(street_ctl.layout.sections[si].x0) - 260.0
+				camera.position.x = street_ctl.camera_x(player.position.x)
+			if run.phase != "pick" and run.phase != "shop": run.phase = "fight"
+			run_ctl.save()
+		else:
+			street_ctl.setup(self, stage_id)
 	else:
 		dummy = CharacterBody2D.new()
 		dummy.set_script(load("res://scripts/dummy.gd"))
@@ -313,6 +400,7 @@ func set_mode(m: String) -> void:
 		targets = [dummy]
 	match_ctl.visible = m == "versus"
 	street_ctl.visible = m == "street"
+	run_ctl.visible = m == "street" and run != null
 
 func cycle_difficulty() -> void:
 	var order := ["easy", "normal", "hard"]
@@ -375,6 +463,7 @@ func _physics_process(dt: float) -> void:
 			if is_instance_valid(a): a.tick(sdt)
 		_push_apart()
 		if mode == "street": street_ctl.tick(sdt)
+		if mode == "street" and run != null: run_ctl.tick(sdt)
 	if mode == "versus": match_ctl.tick(dt)
 	if mode == "street":
 		var cx: float = street_ctl.camera_x(player.global_position.x)
@@ -453,6 +542,8 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 		hit_ids.append(t)
 		var prof: Dictionary = Feel.HIT[hit_name]
 		var odm: float = float(attacker.get("out_damage_mul")) if attacker.get("out_damage_mul") != null else 1.0
+		if attacker.get("mods") != null and mode == "street" and run != null:     # M07：肉鴿強化傷害
+			odm *= run.damage_mul(attacker.hp, attacker.max_hp, street_ctl.combo)
 		if odm != 1.0:
 			prof = prof.duplicate(); prof.damage = float(prof.damage) * odm
 		var dir: int = attacker.facing
@@ -465,7 +556,7 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 			fx.block_burst(point, dir)
 			sfx("guard")
 			if attacker.move_name != "super":
-				attacker.meter = minf(Feel.METER_MAX, attacker.meter + Feel.METER_GAIN * 0.3)
+				attacker.meter = minf(attacker.meter_max(), attacker.meter + Feel.METER_GAIN * 0.3)
 			continue
 		var hang: bool = t.take_hit(dir, prof, mult)
 		attacker.on_hit_confirm(t, prof, hang)

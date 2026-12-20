@@ -34,7 +34,7 @@ class Bot:
 				if f.move_name == "jab2" and randf() < 0.4: out["up"] = true
 			if f.chase_t > 0: out["jump"] = true
 			return out
-		if f.meter >= Feel.METER_MAX and close >= 2: return {"super": true}
+		if f.meter >= f.meter_max() and close >= 2: return {"super": true}
 		if threat and randf() < 0.5: guard_t = 0.3
 		if guard_t > 0 and f.is_on_floor(): return {"guard": true}
 		if not f.is_on_floor():

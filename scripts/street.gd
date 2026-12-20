@@ -35,12 +35,13 @@ var font: Font
 var cjk: Font
 var spawned := 0               # 測試用
 
-func setup(g: Node, sid: String) -> void:
+## sid：M06 固定關卡；lay：M07 肉鴿隨機組合的版面（StreetData.layout_from），有給就用它。
+func setup(g: Node, sid: String, lay := {}) -> void:
 	game = g
 	stage_id = sid
 	font = load("res://assets/fonts/kenney_future.ttf")
 	cjk = load("res://assets/ui_font.otf")
-	layout = StreetData.layout(sid)
+	layout = lay if not lay.is_empty() else StreetData.layout(sid)
 	_build_bodies()
 	state = "advance"; section_i = 0; wave_i = 0; queue = []
 	kills = 0; combo = 0; best_combo = 0; go_t = 0.0; end_t = 0.0
@@ -173,23 +174,26 @@ func _tick_waves(dt: float) -> void:
 func _unlock() -> void:
 	lock_l.position.x = -5000; lock_r.position.x = -5000
 	section_i += 1
-	if section_i >= layout.sections.size():
+	var last: bool = section_i >= layout.sections.size()
+	if last:
 		state = "stage_clear"; end_t = 0.0
 		game.sfx("ui_confirm")
-		game.on_street_over(true)
+		if game.get("run") == null: game.on_street_over(true)
 	else:
 		state = "advance"
 		go_t = 3.0
 		game.sfx("ui_confirm")
+	if game.get("run") != null: game.on_run_section_cleared(last)      # M07：三選一強化
 
 func spawn(type: String, side_name: String) -> Node2D:
 	var cfg: Dictionary = StreetData.ENEMIES[type]
 	var b := bounds()
 	var x := b.x - 80.0 if side_name == "left" else b.y + 80.0       # 從畫面兩側外進場
 	var m: Node2D = game._new_fighter(1, x, cfg.color, cfg.back)
-	m.max_hp = int(cfg.hp); m.hp = int(cfg.hp)
+	var hpv := int(round(float(cfg.hp) * float(layout.get("hp_mul", 1.0))))     # M07：依局內進度提高血量
+	m.max_hp = hpv; m.hp = hpv
 	m.combo_cap = false                      # 雜兵不套用連段上限（只套遞減），否則打不死
-	m.out_damage_mul = float(cfg.get("dmg_mul", 1.0))
+	m.out_damage_mul = float(cfg.get("dmg_mul", 1.0)) * float(layout.get("dmg_mul", 1.0))
 	m.opponent = game.player
 	var c = MOB.new(type, self)
 	c.side = -1 if side_name == "left" else 1
@@ -210,6 +214,7 @@ func _tick_mobs(dt: float) -> void:
 			_counted[m] = true
 			kills += 1
 			if m.controller: m.controller._release()
+			if game.has_method("on_mob_killed"): game.on_mob_killed(m)
 		if m.ko and m.state == "down":
 			var t: float = float(m.get_meta("fade", 0.0)) + dt
 			m.set_meta("fade", t)
@@ -287,7 +292,7 @@ func _draw() -> void:
 	draw_rect(Rect2(36, 16, W, 26), Color(0.06, 0.04, 0.08, 0.92))
 	draw_rect(Rect2(40, 20, (W - 8) * clampf(float(p.hp) / p.max_hp, 0, 1), 18), Color(0.97, 0.97, 1.0))
 	draw_rect(Rect2(36, 16, W, 26), Color(1, 1, 1, 0.75), false, 2)
-	var r: float = clampf(p.meter / Feel.METER_MAX, 0, 1)
+	var r: float = clampf(p.meter / p.meter_max(), 0, 1)
 	var mc := Color(1, 0.85, 0.25).lerp(Color.WHITE, 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.014)) if r >= 1.0 else Color(0.35, 0.75, 1.0)
 	draw_rect(Rect2(36, 48, 240, 12), Color(0.06, 0.05, 0.1, 0.9))
 	draw_rect(Rect2(36, 48, 240 * r, 12), mc)
@@ -313,7 +318,7 @@ func _draw() -> void:
 		draw_string(font, Vector2(1000, 300), "GO", HORIZONTAL_ALIGNMENT_LEFT, -1, 64, Color(1, 0.88, 0.35))
 		draw_colored_polygon(PackedVector2Array([Vector2(1130, 255), Vector2(1190, 280), Vector2(1130, 305)]), Color(1, 0.88, 0.35))
 		draw_rect(Rect2(1090, 270, 42, 20), Color(1, 0.88, 0.35))
-	if state == "stage_clear" or state == "game_over":
+	if (state == "stage_clear" and game.get("run") == null) or state == "game_over":
 		var txt := "STAGE CLEAR" if state == "stage_clear" else "GAME OVER"
 		var k := clampf(end_t / 0.25, 0, 1)
 		var col := Color(1, 0.88, 0.35, k) if state == "stage_clear" else Color(1, 0.4, 0.35, k)

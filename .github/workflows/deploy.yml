@@ -63,6 +63,11 @@ jobs:
           ~/godot/godot --headless --fixed-fps 60 --path . -s tests/street_bot.gd -- 3 2>&1 | tee street.log
           grep -q "problems=0" street.log
 
+      - name: 肉鴿多局自動遊玩
+        run: |
+          ~/godot/godot --headless --fixed-fps 60 --path . -s tests/run_bot.gd -- 3 2>&1 | tee run.log
+          grep -q "problems=0" run.log
+
       - name: 匯出網頁版
         run: |
           mkdir -p build/web

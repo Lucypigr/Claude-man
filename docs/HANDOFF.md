@@ -1,5 +1,5 @@
 # HANDOFF
-- 版本：M06 街頭清關模式核心（2026-12-20）；v1.0.0／M05 平衡、手感、效能與發佈（2026-12-20）；M04 場景、UI 與音效（2026-12-20）；M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
+- 版本：M07 街頭肉鴿循環（2026-12-20）；M06 街頭清關模式核心（2026-12-20）；v1.0.0／M05 平衡、手感、效能與發佈（2026-12-20）；M04 場景、UI 與音效（2026-12-20）；M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
 - 結構：data/feel.gd（手感參數）、data/moves.gd（招式資料）、data/poses.gd（骨架/姿勢/繪製）、
   scripts/fighter.gd（角色狀態機，M03 前為 player.gd）、scripts/dummy.gd、scripts/fx.gd、scripts/main.gd（場地/停頓/命中/除錯）
 - 新增招式：poses.gd 加姿勢 → moves.gd 加一筆 → 需要接招就在 feel.gd 的 CANCEL 加時間窗
@@ -28,3 +28,10 @@
 - 自動通關測試：godot --headless --fixed-fps 60 --path . -s tests/street_bot.gd -- 6
 - 已知問題（M06）：會防衝撞型蓄力的玩家打起來偏簡單（自動玩家最低剩 86–119/150 血）；敵人可能被打到觸控按鍵後方；
   Kenney Future 字型小字的 K 像 H（設定頁 BACK）
+- M07：肉鴿資料 data/run.gd（一局結構、逐街難度、金錢、商店）、data/upgrades.gd（強化卡：stats 數值鍵或 fx 招式強化）；
+  規則/存檔 scripts/run_state.gd（RunState，可單獨測試）；流程與特效 scripts/run.gd；介面 scripts/run_ui.gd
+- 新增強化：data/upgrades.gd 加一筆即可（用既有 stats 鍵或 fx kind）；新增區段：加到 StreetData.STAGES 任一關卡就會進入抽選池
+- 肉鴿測試：godot --headless --fixed-fps 60 --path . -s tests/run_bot.gd -- 6（約 1.5 分鐘）；截圖：xvfb-run godot --path . -s tests/shots_m07.gd
+- 已知問題（M07）：金錢過剩（自動玩家通關時剩約 $500，商店只有回血/重抽）；自動玩家 6 局 5 勝偏簡單（M08 Boss 後再調）；
+  讀檔從該區段開頭重來（區段中途的進度不保存）；尚未在 iPhone 實機試玩
+- 下一步：M08 每條街尾加 Boss（plan 已依街分組，可在 street 加 boss 欄位）

@@ -15,6 +15,7 @@ var bounced := false
 var airtime := 0.0
 var hit_count := 0
 var resets := 0
+var team := 1
 # ---- M02 ----
 var hang_t := 0.0
 var juggle_hits := 0       # 這次離地後被打的次數（空中連段上限用）

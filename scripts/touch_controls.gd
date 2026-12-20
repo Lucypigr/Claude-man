@@ -22,6 +22,8 @@ func _ready() -> void:
 		# ---- M02 ----
 		{"action": "aim_up", "label": "▲", "center": Vector2(185, 480), "r": R * 0.8},
 		{"action": "super",  "label": "必", "center": Vector2(870, 640), "r": R * 0.8},
+		# ---- M03 ----
+		{"action": "guard",  "label": "防", "center": Vector2(400, 645), "r": R * 0.8},
 	]
 
 func _input(e: InputEvent) -> void:
@@ -44,7 +46,8 @@ func _input(e: InputEvent) -> void:
 			else:
 				fingers.erase(idx)
 		queue_redraw()
-		get_viewport().set_input_as_handled()
+		if hit != "" or old != "":
+			get_viewport().set_input_as_handled()   # 沒按到觸控鍵的點擊留給畫面上的模式按鈕
 
 var press_frame := {}       # 動作 -> 按下時的物理幀
 

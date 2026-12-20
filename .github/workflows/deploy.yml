@@ -49,8 +49,13 @@ jobs:
 
       - name: 執行測試
         run: |
-          ~/godot/godot --headless --path . -s tests/run_tests.gd 2>&1 | tee test.log
+          ~/godot/godot --headless --fixed-fps 60 --path . -s tests/run_tests.gd 2>&1 | tee test.log
           grep -q "failed=0" test.log
+
+      - name: AI 自動對戰
+        run: |
+          ~/godot/godot --headless --fixed-fps 60 --path . -s tests/ai_matches.gd 2>&1 | tee ai.log
+          grep -q "AI_RESULT problems=0" ai.log
 
       - name: 匯出網頁版
         run: |

@@ -1,10 +1,11 @@
 extends CharacterBody2D
-## 玩家火柴人：移動、跳躍、衝刺與招式狀態機。招式內容全部來自 Moves.DATA。
+## 火柴人角色：移動、跳躍、衝刺、招式、受擊、防禦、倒地起身。招式內容全部來自 Moves.DATA。
+## 控制來源與角色分離：controller（鍵盤/觸控、AI）或 scripted+test_input（測試）提供輸入字典。
 ## 由 main.gd 每個物理幀呼叫 capture_input() 與 tick()，以便統一處理打擊停頓。
 
 var game: Node
 var facing := 1
-var state := "idle"          # idle, run, air, dash, attack
+var state := "idle"          # idle, run, air, dash, attack, guard, hurt, launched, down, getup
 var move: Dictionary = {}
 var move_name := ""
 var move_t := 0.0
@@ -34,6 +35,26 @@ var w_jump_t := 0.0
 var aim_up := false
 var trail_life := Feel.TRAIL_LIFE
 
+# ---- M03：角色共用 ----
+const HURT_STATES := ["hurt", "launched", "down", "getup"]
+var team := 0                # 陣營：同陣營不會互相命中
+var max_hp := Feel.FIGHTER_HP
+var hp := Feel.FIGHTER_HP
+var opponent: Node2D         # 對戰時自動面向對手；訓練場為 null（維持 M01/M02 行為）
+var controller               # 有 get_input(fighter, dt) 的物件
+var input_enabled := true    # 回合開場/結束時關閉
+var stun_t := 0.0
+var flash := 0.0
+var juggle_hits := 0
+var slam_pending := false
+var bounced := false
+var airtime := 0.0
+var down_t := 0.0
+var ko := false
+var hit_count := 0           # 被命中次數（測試用）
+var blocked_count := 0       # 成功防禦次數（測試用）
+var guard_held := false
+
 # 輸入：scripted=true 時由測試腳本填 test_input
 var scripted := false
 var test_input := {}
@@ -58,18 +79,11 @@ func _ready() -> void:
 	floor_snap_length = 8.0
 
 func capture_input() -> void:
-	var i: Dictionary
-	if scripted:
-		i = test_input
-	else:
-		i = {
-			"left": Input.is_action_pressed("move_left"), "right": Input.is_action_pressed("move_right"),
-			"jump": _edge("jump"), "dash": _edge("dash"),
-			"light": _edge("light"), "heavy": _edge("heavy"),
-			"heavy_held": Input.is_action_pressed("heavy"),
-			"upjump": _edge("up_jump"), "up": Input.is_action_pressed("aim_up"),
-			"super": _edge("super"),
-		}
+	var i: Dictionary = {}
+	if not input_enabled: i = {}
+	elif scripted: i = test_input
+	elif controller != null: i = controller.get_input(self, get_physics_process_delta_time())
+	guard_held = i.get("guard", false)
 	for k in ["jump", "dash", "light", "heavy", "upjump", "super"]:
 		_q[k] = _q.get(k, false) or i.get(k, false)
 	_q["mx"] = float(i.get("right", false)) - float(i.get("left", false))
@@ -81,21 +95,20 @@ func capture_input() -> void:
 		pending_light = maxf(Feel.INPUT_BUFFER, 0.0001)
 		_q.light = false
 
-## 自己比對上一幀判斷「剛按下」：觸控在兩幀之間按下時，is_action_just_pressed 可能漏掉。
-var _prev := {}
-func _edge(action: String) -> bool:
-	var now := Input.is_action_pressed(action)
-	var was: bool = _prev.get(action, false)
-	_prev[action] = now
-	return now and not was
-
 func tick(dt: float) -> void:
 	var inp := _q.duplicate()
 	_q = {"mx": _q.get("mx", 0.0), "heavy_held": _q.get("heavy_held", false)}
 	anim_t += dt
 	dash_cd -= dt
 	land_t -= dt
+	flash -= dt
 	var mx: float = inp.get("mx", 0.0)
+	if state in HURT_STATES:
+		_tick_hurt(dt)
+		_update_pose(dt)
+		_update_trails(dt)
+		queue_redraw()
+		return
 
 	match state:
 		"attack":
@@ -110,36 +123,49 @@ func tick(dt: float) -> void:
 			elif dash_t <= 0:
 				velocity.x *= 0.35
 				state = "idle" if is_on_floor() else "air"
+		"guard":
+			velocity.x = move_toward(velocity.x, 0, Feel.ATTACK_FRICTION * dt)
+			stun_t -= dt
+			if stun_t <= 0 and (not guard_held or not is_on_floor()):
+				state = "idle"
 		_:
-			if mx != 0: facing = 1 if mx > 0 else -1
-			var acc := Feel.GROUND_ACCEL if is_on_floor() else Feel.AIR_ACCEL
-			velocity.x = move_toward(velocity.x, mx * Feel.RUN_SPEED, acc * dt)
-			var jump_now: bool = inp.get("jump", false)
-			if inp.get("upjump", false):
-				if chase_t > 0: jump_now = true
-				elif is_on_floor(): w_jump_t = Feel.UP_ATTACK_GRACE   # W：稍等一下，期間按 J 變上挑
-			if w_jump_t > 0:
-				w_jump_t -= dt
-				if w_jump_t <= 0 and is_on_floor(): jump_now = true
-			if jump_now and chase_t > 0 and _try_chase():
-				pass
-			elif jump_now and is_on_floor():
-				velocity.y = Feel.JUMP_VELOCITY
-			if inp.get("super", false) and meter >= Feel.METER_MAX:
-				start_move("super")
-			elif inp.get("dash", false) and dash_cd <= 0:
-				state = "dash"; dash_t = Feel.DASH_TIME; dash_cd = Feel.DASH_COOLDOWN
-			elif pending_light > 0:
+			if opponent != null and is_on_floor():
+				_face_opponent()
+			elif mx != 0: facing = 1 if mx > 0 else -1
+			if guard_held and is_on_floor() and pending_light <= 0 and pending_heavy <= 0:
+				state = "guard"
+				velocity.x = 0
 				pending_light = 0
-				if not is_on_floor():
-					if air_light_used < Feel.AIR_LIGHT_MAX: start_move("air1")
-				elif aim_up or w_jump_t > 0:
-					w_jump_t = 0; start_move("launcher")
-				else:
-					start_move("jab1")
-			elif pending_heavy > 0:
-				pending_heavy = 0
-				start_move("heavy" if is_on_floor() else "slam")
+				stun_t = 0
+			if state != "guard":
+				var acc := Feel.GROUND_ACCEL if is_on_floor() else Feel.AIR_ACCEL
+				velocity.x = move_toward(velocity.x, mx * Feel.RUN_SPEED, acc * dt)
+				var jump_now: bool = inp.get("jump", false)
+				if inp.get("upjump", false):
+					if chase_t > 0: jump_now = true
+					elif is_on_floor(): w_jump_t = Feel.UP_ATTACK_GRACE   # W：稍等一下，期間按 J 變上挑
+				if w_jump_t > 0:
+					w_jump_t -= dt
+					if w_jump_t <= 0 and is_on_floor(): jump_now = true
+				if jump_now and chase_t > 0 and _try_chase():
+					pass
+				elif jump_now and is_on_floor():
+					velocity.y = Feel.JUMP_VELOCITY
+				if inp.get("super", false) and meter >= Feel.METER_MAX:
+					start_move("super")
+				elif inp.get("dash", false) and dash_cd <= 0:
+					state = "dash"; dash_t = Feel.DASH_TIME; dash_cd = Feel.DASH_COOLDOWN
+				elif pending_light > 0:
+					pending_light = 0
+					if not is_on_floor():
+						if air_light_used < Feel.AIR_LIGHT_MAX: start_move("air1")
+					elif aim_up or w_jump_t > 0:
+						w_jump_t = 0; start_move("launcher")
+					else:
+						start_move("jab1")
+				elif pending_heavy > 0:
+					pending_heavy = 0
+					start_move("heavy" if is_on_floor() else "slam")
 
 	if state != "dash" and not _sustaining():
 		var g := Feel.GRAVITY * (Feel.AIR_HANG_GRAVITY if hang_t > 0 else 1.0)
@@ -200,6 +226,125 @@ func on_hit_confirm(target: Node2D, prof: Dictionary, hang: bool) -> void:
 	if hang and not is_on_floor():
 		hang_t = Feel.AIR_HANG_TIME
 		velocity.y = minf(velocity.y, Feel.AIR_HANG_POP)
+
+func _face_opponent() -> void:
+	var dx: float = opponent.global_position.x - global_position.x
+	if absf(dx) > 6: facing = 1 if dx > 0 else -1
+
+# ================= M03：受擊 / 防禦 / 倒地 =================
+func can_be_hit() -> bool:
+	return state != "down" and state != "getup" and not ko
+
+## 攻擊方面向 dir 時，這次攻擊能否被防住：只有地面、正面、防禦中。
+func is_blocking_from(dir: int) -> bool:
+	return state == "guard" and is_on_floor() and facing == -dir
+
+func take_block(dir: int, prof: Dictionary, mult: float) -> void:
+	var rate := Feel.GUARD_SUPER_DAMAGE if prof.get("super", false) else Feel.GUARD_DAMAGE
+	hp = max(0, hp - maxi(1, int(round(float(prof.damage) * mult * rate))))
+	velocity.x = dir * Feel.GUARD_PUSHBACK * (1.5 if prof.get("launch", false) else 1.0)
+	stun_t = Feel.GUARD_STUN
+	blocked_count += 1
+	if hp == 0:
+		_launch(dir, Vector2(300, -500))
+
+func _cancel_action() -> void:
+	move = {}; move_name = ""; charging = false
+	pending_light = 0; pending_heavy = 0; w_jump_t = 0; chase_t = 0
+
+## 受擊（與木樁相同介面）。回傳 true 表示觸發空中滯空。
+func take_hit(dir: int, prof: Dictionary, mult: float) -> bool:
+	var airborne := state == "launched" or not is_on_floor()
+	if not airborne: juggle_hits = 0
+	juggle_hits += 1
+	hit_count += 1
+	_cancel_action()
+	hp = max(0, hp - int(round(float(prof.damage) * mult)))
+	flash = Feel.FLASH_TIME
+	meter = minf(Feel.METER_MAX, meter + float(prof.get("meter", Feel.METER_GAIN)) * Feel.METER_GAIN_ON_HURT)
+	if prof.get("slam", false): slam_pending = true
+	var kb: Vector2 = prof.knockback * mult
+	var can_hang: bool = prof.get("hang", false) and (prof.get("ignore_limit", false) or juggle_hits <= Feel.AIR_JUGGLE_LIMIT)
+	if hp == 0:
+		ko = true
+		_launch(dir, Vector2(maxf(kb.x, 350), minf(kb.y, -550)))
+		return false
+	if airborne or prof.launch:
+		state = "launched"
+		airtime = 0.0
+		velocity.x = dir * kb.x
+		if prof.launch: bounced = false
+		if can_hang:
+			hang_t = Feel.AIR_HANG_TIME
+			velocity.y = kb.y if kb.y != 0.0 else velocity.y
+		else:
+			hang_t = 0.0
+			if prof.get("hang", false): velocity.y = maxf(velocity.y, Feel.JUGGLE_DROP_SPEED)
+			elif prof.launch: velocity.y = kb.y if kb.y != 0.0 else -450.0
+		return can_hang and airborne
+	state = "hurt"
+	stun_t = float(prof.get("stun", Feel.HITSTUN))
+	velocity.x = dir * kb.x
+	return false
+
+func _launch(dir: int, v: Vector2) -> void:
+	state = "launched"
+	airtime = 0.0
+	bounced = false
+	hang_t = 0.0
+	velocity = Vector2(dir * v.x, v.y)
+
+func _tick_hurt(dt: float) -> void:
+	var prev_v := velocity
+	match state:
+		"hurt":
+			velocity.x = move_toward(velocity.x, 0, Feel.DUMMY_FRICTION * dt)
+			stun_t -= dt
+			if stun_t <= 0: state = "idle"
+		"launched":
+			airtime += dt
+		"down":
+			velocity.x = move_toward(velocity.x, 0, Feel.DUMMY_FRICTION * dt)
+			down_t -= dt
+			if down_t <= 0 and not ko:
+				state = "getup"; down_t = Feel.GETUP_TIME
+		"getup":
+			velocity.x = 0
+			down_t -= dt
+			if down_t <= 0: state = "idle"
+	velocity.y += Feel.GRAVITY * dt * (Feel.AIR_HANG_GRAVITY if hang_t > 0 else 1.0)
+	hang_t -= dt
+	_slide()
+	if state == "launched":
+		if is_on_wall(): velocity.x = -prev_v.x * 0.45
+		if is_on_floor() and airtime > 0.05 and prev_v.y >= 0:
+			if slam_pending:
+				slam_pending = false; bounced = true
+				velocity.y = -maxf(prev_v.y * Feel.SLAM_BOUNCE, 650.0)
+				velocity.x = prev_v.x * 0.4
+				game.add_shake(12.0)
+			elif not bounced and prev_v.y > 500:
+				velocity.y = -prev_v.y * Feel.DUMMY_BOUNCE
+				velocity.x = prev_v.x * 0.6
+				bounced = true
+			else:
+				state = "down"; down_t = Feel.DOWN_TIME
+				juggle_hits = 0; hang_t = 0
+
+## 回合開始時重置（能量保留）。
+func reset_for_round(x: float, face: int) -> void:
+	position = Vector2(x, position.y if is_on_floor() else 620.0)
+	position.y = 620.0
+	velocity = Vector2.ZERO
+	facing = face
+	hp = max_hp
+	ko = false
+	state = "idle"
+	_cancel_action()
+	stun_t = 0; hang_t = 0; down_t = 0; flash = 0; juggle_hits = 0
+	slam_pending = false
+	trails = {}; afterimages = []
+	pose = Poses.get_pose("idle").duplicate()
 
 func start_move(name: String) -> void:
 	var m := Moves.get_move(name)
@@ -321,6 +466,16 @@ func _update_pose(dt: float) -> void:
 	var target: Dictionary
 	var rate := 20.0
 	match state:
+		"guard":
+			target = Poses.get_pose("guard_block"); rate = 30.0
+		"hurt":
+			target = Poses.get_pose("hurt"); rate = 35.0
+		"launched":
+			target = Poses.blend(Poses.get_pose("tumble"), Poses.get_pose("fall"), 0.5 + 0.5 * sin(anim_t * 9.0)); rate = 18.0
+		"down":
+			target = Poses.get_pose("down"); rate = 14.0
+		"getup":
+			target = Poses.blend(Poses.get_pose("down"), Poses.get_pose("land"), 1.0 - clampf(down_t / Feel.GETUP_TIME, 0, 1)); rate = 25.0
 		"run":
 			run_phase += dt * absf(velocity.x) / Feel.RUN_SPEED * 11.0
 			target = Poses.blend(Poses.get_pose("run1"), Poses.get_pose("run2"), 0.5 + 0.5 * sin(run_phase))
@@ -384,4 +539,10 @@ func _draw() -> void:
 	if state == "attack" and charging:
 		var r := 30.0 + 30.0 * charge_ratio()
 		draw_arc(Vector2(0, -90), r, 0, TAU, 32, Color(1, 0.8, 0.3, 0.3 + 0.5 * charge_ratio()), 3, true)
-	Poses.draw_stick(self, joints_local(), Vector2.ZERO, color, back_color)
+	var c := color
+	var bc := back_color
+	if flash > 0: c = Color.WHITE; bc = Color.WHITE
+	elif state == "getup" and int(anim_t * 20) % 2 == 0: c.a = 0.5; bc.a = 0.5
+	if state == "guard":
+		draw_arc(Vector2(facing * 30, -120), 70, -PI / 2.6 if facing > 0 else PI - PI / 2.6, (PI / 2.6) if facing > 0 else PI + PI / 2.6, 16, Color(0.5, 0.8, 1.0, 0.35 + (0.4 if stun_t > 0 else 0.0)), 5, true)
+	Poses.draw_stick(self, joints_local(), Vector2.ZERO, c, bc)

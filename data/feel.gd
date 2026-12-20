@@ -15,8 +15,8 @@ const HIT := {
 	"air_last":  {"damage": 8, "hitstop": 0.08, "shake": 7.0,  "knockback": Vector2(160, -160), "launch": false, "sparks": 14, "hang": true},
 	"slam":      {"damage": 14, "hitstop": 0.12, "shake": 16.0, "knockback": Vector2(220, 1500), "launch": true, "sparks": 24, "slam": true},
 	"dash_slash":{"damage": 10, "hitstop": 0.08, "shake": 9.0,  "knockback": Vector2(260, -320), "launch": true, "sparks": 18},
-	"super_hit": {"damage": 4, "hitstop": 0.04, "shake": 5.0,  "knockback": Vector2(60, -260),  "launch": true, "sparks": 10, "hang": true, "ignore_limit": true, "meter": 0},
-	"super_final":{"damage": 25, "hitstop": 0.20, "shake": 24.0, "knockback": Vector2(1100, -900), "launch": true, "sparks": 40, "meter": 0},
+	"super_hit": {"damage": 4, "hitstop": 0.04, "shake": 5.0,  "knockback": Vector2(60, -260),  "launch": true, "sparks": 10, "hang": true, "ignore_limit": true, "meter": 0, "super": true},
+	"super_final":{"damage": 25, "hitstop": 0.20, "shake": 24.0, "knockback": Vector2(1100, -900), "launch": true, "sparks": 40, "meter": 0, "super": true},
 }
 
 # ---- 連擊取消時間窗（招式內時間，Vector2(開始, 結束)） ----
@@ -89,3 +89,39 @@ const DASH_SLASH_TRAIL_LIFE := 0.35
 const METER_MAX := 100.0
 const METER_GAIN := 7.0            # 每次命中的預設能量（可在 HIT 內用 "meter" 覆寫）
 const SUPER_DIM := 0.62            # 必殺期間畫面變暗程度
+
+# ================= M03：AI 對手與 1v1 對戰 =================
+# ---- 角色受擊 ----
+const FIGHTER_HP := 150
+const HITSTUN := 0.30              # 地面受擊硬直（可在 HIT 內用 "stun" 覆寫）
+const DOWN_TIME := 0.55            # 倒地時間
+const GETUP_TIME := 0.35           # 起身時間（期間無敵）
+const METER_GAIN_ON_HURT := 0.5    # 被打時獲得攻擊方能量的倍率
+const BODY_PUSH_DIST := 46.0       # 雙方身體最小距離（互推）
+
+# ---- 防禦 ----
+const GUARD_DAMAGE := 0.15         # 一般招被防住時的傷害倍率
+const GUARD_SUPER_DAMAGE := 0.40   # 必殺被防住時的傷害倍率（削血較多）
+const GUARD_PUSHBACK := 260.0      # 防禦後退速度
+const GUARD_STUN := 0.18           # 防禦硬直
+const GUARD_HITSTOP := 0.05
+const GUARD_SHAKE := 2.5
+
+# ---- 回合 ----
+const ROUND_TIME := 60.0
+const ROUNDS_TO_WIN := 2           # 三戰兩勝
+const ROUND_INTRO_TIME := 1.4      # 「ROUND N / FIGHT」期間不能操作
+const ROUND_END_TIME := 2.4        # KO/TIME 文字顯示到下一回合的時間
+const KO_SLOWMO := 0.3             # KO 慢動作倍率
+const KO_SLOWMO_TIME := 1.1        # KO 慢動作持續（實際秒數）
+## 平手規則：同時歸零或時間到同血量 → 雙方各得 1 勝；若因此雙方同時達到勝場 → 比賽平手。
+
+# ---- AI 難度（只調整這些參數） ----
+## reaction：看到玩家狀態的延遲秒數；think：多久重新決策一次；guard：玩家出招時防禦機率；
+## combo：連段每一段繼續接下去的機率；mistake：決策失誤（發呆/揮空）機率；aggro：主動進攻傾向；
+## super：能量滿且距離合適時放必殺的機率；evade：近身時後跳/衝刺閃避機率；chase：上挑命中後追擊的機率。
+const AI := {
+	"easy":   {"reaction": 0.50, "think": 0.38, "guard": 0.12, "combo": 0.30, "mistake": 0.30, "aggro": 0.40, "super": 0.25, "evade": 0.05, "chase": 0.3},
+	"normal": {"reaction": 0.20, "think": 0.18, "guard": 0.66, "combo": 0.80, "mistake": 0.06, "aggro": 0.72, "super": 0.65, "evade": 0.14, "chase": 0.75},
+	"hard":   {"reaction": 0.15, "think": 0.13, "guard": 0.75, "combo": 0.93, "mistake": 0.03, "aggro": 0.80, "super": 0.95, "evade": 0.20, "chase": 0.95},
+}

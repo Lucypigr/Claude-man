@@ -31,16 +31,50 @@ func _init() -> void:
 	await _run("M02 能量：未滿不能必殺；命中累積；必殺多段各命中一次、結束後歸零", t_super)
 	await _run("M02 F1：所有新招式在出招時都有判定框", t_all_hitboxes)
 	await _run("M02 觸控：▲+拳 上挑、必殺鍵未滿不可用、按鍵不重疊不出界", t_touch_m02)
+	# ---- M03 ----
+	await _run_vs("M03 防禦：正面防住只受少量傷害、後退、不硬直", t_guard_front)
+	await _run_vs("M03 防禦：背面與空中無法防禦", t_guard_back_air)
+	await _run_vs("M03 防禦：必殺被防住削血較多", t_guard_super)
+	await _run_vs("M03 陣營：同陣營不互相命中、不同陣營會命中", t_teams)
+	await _run_vs("M03 回合：KO 勝負、慢動作、回合重置（血量/位置重置、能量保留）", t_round_ko)
+	await _run_vs("M03 計時：時間到血多者勝、同血量平手", t_round_time)
+	await _run_vs("M03 平手：雙方同時歸零為 DOUBLE KO", t_double_ko)
+	await _run_vs("M03 比賽：三戰兩勝結束、平手比賽、重新開始", t_match_flow)
+	await _run_vs("M03 開場期間不能操作", t_intro_lock)
+	await _run_vs("M03 觸控防禦鍵", t_touch_guard)
+	await _run_vs("M03 AI：會接近、攻擊並造成傷害（普通難度 15 秒）", t_ai_basic, false)
 	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
 func _run(name: String, f: Callable) -> void:
 	if main: main.queue_free(); await process_frame
 	main = load("res://main.tscn").instantiate()
+	main.start_mode = "training"     # M01/M02 測試在訓練場執行
 	root.add_child(main)
 	await process_frame
 	p = main.player; d = main.dummy
 	p.scripted = true
+	var err = await f.call()
+	if err == null or err == "":
+		passed += 1; print("PASS  ", name)
+	else:
+		failed += 1; print("FAIL  ", name, "  -> ", err)
+
+var e: Node   # 對戰模式的對手
+
+## 對戰模式測試：跳過開場，freeze_ai=true 時對手改由腳本控制。
+func _run_vs(name: String, f: Callable, freeze_ai := true) -> void:
+	if main: main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	main.start_mode = "versus"
+	root.add_child(main)
+	await process_frame
+	p = main.player; e = main.enemy; d = null
+	p.scripted = true
+	if freeze_ai: e.scripted = true
+	main.match_ctl.state = "fight"
+	main.match_ctl.banner = ""
+	p.input_enabled = true; e.input_enabled = true
 	var err = await f.call()
 	if err == null or err == "":
 		passed += 1; print("PASS  ", name)
@@ -321,9 +355,9 @@ func t_air_max():
 	return ""
 
 func t_air_land():
-	p.position = Vector2(300, 500)
-	p.velocity = Vector2(0, 600)
-	await step(1)
+	p.position = Vector2(300, 400)
+	p.velocity = Vector2(0, 300)
+	await step(3)     # 瞬移後等物理更新「是否在地面」
 	await press("light")
 	if p.move_name != "air1": return "沒有出空中攻擊"
 	var ok := await wait_until(func(): return p.is_on_floor(), 60)
@@ -442,4 +476,189 @@ func t_touch_m02():
 	_touch(2, Vector2(870, 640), true); await step(1); _touch(2, Vector2(870, 640), false)
 	await step(1)
 	if p.move_name != "super": return "觸控必殺鍵沒有發動"
+	return ""
+
+# ================= M03 =================
+func _face_off(gap := 90.0) -> void:
+	p.position = Vector2(500, 620); e.position = Vector2(500 + gap, 620)
+	await step(4)
+
+func t_guard_front():
+	await _face_off()
+	e.test_input = {"guard": true}
+	await step(3, {})
+	e.test_input = {"guard": true}
+	if e.state != "guard": return "對手沒有進入防禦（%s）" % e.state
+	var hp0: int = e.hp
+	var x0: float = e.position.x
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	var lost: int = hp0 - e.hp
+	if lost != maxi(1, int(round(6 * Feel.GUARD_DAMAGE))): return "防禦傷害 %d" % lost
+	if e.state != "guard" or e.blocked_count != 1: return "防禦後狀態錯誤 %s" % e.state
+	if main.block_count != 1 or main.hitstop_count != 0: return "應算格擋而非命中"
+	for i in 6:
+		e.test_input = {"guard": true}; await step()
+	if e.position.x <= x0 + 3: return "防禦沒有後退"
+	# 沒防禦時受到完整傷害
+	e.test_input = {}
+	await step(15)
+	hp0 = e.hp
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	if hp0 - e.hp != 6: return "未防禦傷害應為 6，實際 %d" % (hp0 - e.hp)
+	if e.state != "hurt": return "未防禦應進入硬直（%s）" % e.state
+	return ""
+
+func t_guard_back_air():
+	await _face_off()
+	e.test_input = {"guard": true}
+	await step(3)
+	e.facing = 1          # 背對玩家
+	var hp0: int = e.hp
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	if hp0 - e.hp != 6: return "背面應無法防禦，傷害 %d" % (hp0 - e.hp)
+	await step(30)
+	e.position = Vector2(590, 400); e.velocity = Vector2.ZERO
+	e.test_input = {"guard": true}
+	await step(2)
+	e.test_input = {"guard": true}
+	if e.state == "guard": return "空中不應進入防禦"
+	hp0 = e.hp
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	if hp0 - e.hp != 6: return "空中應無法防禦，傷害 %d" % (hp0 - e.hp)
+	return ""
+
+func t_guard_super():
+	await _face_off()
+	e.test_input = {"guard": true}
+	await step(3)
+	e.test_input = {"guard": true}
+	var hp0: int = e.hp
+	main.check_hit(p, e.hurtbox(), "super_final", [], 1.0)
+	var chip: int = hp0 - e.hp
+	if chip != int(round(25 * Feel.GUARD_SUPER_DAMAGE)): return "必殺被防削血 %d" % chip
+	if chip <= int(round(25 * Feel.GUARD_DAMAGE)): return "必殺削血沒有比一般多"
+	if e.state != "guard": return "必殺被防住後應仍在防禦"
+	return ""
+
+func t_teams():
+	await _face_off()
+	var hp0: int = p.hp
+	main.check_hit(p, p.hurtbox(), "light", [], 1.0)
+	if p.hp != hp0: return "打到自己"
+	e.team = 0
+	var ehp: int = e.hp
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	if e.hp != ehp: return "同陣營被命中"
+	e.team = 1
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	if e.hp == ehp: return "不同陣營沒被命中"
+	# 對手打玩家
+	await step(20)
+	hp0 = p.hp
+	main.check_hit(e, p.hurtbox(), "light", [], 1.0)
+	if p.hp == hp0: return "對手打不到玩家"
+	return ""
+
+func t_round_ko():
+	await _face_off()
+	p.meter = 40.0
+	e.hp = 3
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	await step(2)
+	var m = main.match_ctl
+	if m.state != "end": return "KO 後回合沒有結束（%s）" % m.state
+	if m.results[0].reason != "KO" or m.results[0].winner != 0: return "結果錯誤 %s" % [m.results]
+	if m.wins != [1, 0]: return "勝場錯誤 %s" % [m.wins]
+	if main.time_scale >= 1.0: return "KO 沒有慢動作"
+	if m.banner != "K.O.": return "沒有顯示 K.O."
+	if p.input_enabled: return "回合結束仍可操作"
+	var ok := await wait_until(func(): return m.state == "intro", 400)
+	if not ok: return "沒有進入下一回合"
+	if m.round_no != 2: return "回合數錯誤"
+	if e.hp != e.max_hp or p.hp != p.max_hp: return "血量沒有重置"
+	if absf(p.position.x - 380) > 1 or absf(e.position.x - 900) > 1: return "位置沒有重置"
+	if p.meter < 40.0: return "能量沒有保留（%.1f）" % p.meter
+	if e.state != "idle" or e.ko: return "對手狀態沒有重置 %s" % e.state
+	return ""
+
+func t_round_time():
+	var m = main.match_ctl
+	m.time_left = 0.05
+	p.hp = 100; e.hp = 80
+	await step(6)
+	if m.results.size() != 1 or m.results[0].reason != "TIME" or m.results[0].winner != 0: return "時間到判定錯誤 %s" % [m.results]
+	if m.banner != "TIME": return "沒有顯示 TIME"
+	await wait_until(func(): return m.state == "fight" or m.state == "intro", 400)
+	await wait_until(func(): return m.state == "fight", 200)
+	m.time_left = 0.05
+	p.hp = 70; e.hp = 70
+	await step(6)
+	if m.results.size() != 2 or m.results[1].reason != "DRAW" or m.results[1].winner != -1: return "同血量應平手 %s" % [m.results]
+	if m.wins != [2, 1]: return "平手應雙方各得 1 勝 %s" % [m.wins]
+	# 計時會隨時間減少
+	return ""
+
+func t_double_ko():
+	var m = main.match_ctl
+	p.hp = 0; e.hp = 0
+	await step(2)
+	if m.results.size() != 1 or m.results[0].reason != "DOUBLE KO" or m.results[0].winner != -1: return "雙方歸零判定錯誤 %s" % [m.results]
+	if m.banner != "DOUBLE K.O.": return "文字錯誤 %s" % m.banner
+	return ""
+
+func t_match_flow():
+	var m = main.match_ctl
+	for r in 2:
+		await wait_until(func(): return m.state == "fight", 300)
+		e.hp = 0
+		await step(2)
+	var ok := await wait_until(func(): return m.state == "over", 400)
+	if not ok: return "比賽沒有結束（%s）" % m.state
+	if m.match_winner != 0 or m.banner != "你贏了！": return "比賽結果錯誤 %d %s" % [m.match_winner, m.banner]
+	if not main.btn_restart.visible: return "沒有顯示重新開始"
+	main.restart_match()
+	if m.wins != [0, 0] or m.round_no != 1 or m.state != "intro": return "重新開始沒有重置"
+	# 比賽平手：雙方各有 1 勝後再平手
+	m.wins = [1, 1]
+	await wait_until(func(): return m.state == "fight", 300)
+	p.hp = 0; e.hp = 0
+	await step(2)
+	ok = await wait_until(func(): return m.state == "over", 400)
+	if not ok or m.match_winner != -1 or m.banner != "平手": return "比賽平手錯誤 %d %s" % [m.match_winner, m.banner]
+	return ""
+
+func t_intro_lock():
+	var m = main.match_ctl
+	m.restart()
+	var x0: float = p.position.x
+	await step(20, {"right": true})
+	if absf(p.position.x - x0) > 1: return "開場期間可以移動"
+	await wait_until(func(): return m.state == "fight", 200)
+	await step(20, {"right": true})
+	if p.position.x <= x0 + 10: return "開打後不能移動"
+	var t0: float = m.time_left
+	await step(60)
+	if t0 - m.time_left < 0.9: return "計時沒有倒數（%.2f→%.2f）" % [t0, m.time_left]
+	return ""
+
+func t_touch_guard():
+	p.scripted = false
+	await _face_off()
+	_touch(0, Vector2(400, 645), true)
+	await step(3)
+	if p.state != "guard": return "觸控防禦鍵沒有進入防禦（%s）" % p.state
+	_touch(0, Vector2(400, 645), false)
+	await step(3)
+	if p.state == "guard": return "放開後仍在防禦"
+	return ""
+
+func t_ai_basic():
+	var x0: float = e.position.x
+	var hp0: int = p.hp
+	for i in 900:
+		await step()
+		if p.hp < hp0 and absf(e.position.x - x0) > 50: break
+	if absf(e.position.x - x0) < 50: return "AI 沒有移動"
+	if p.hp >= hp0: return "AI 15 秒內沒有造成傷害"
+	if e.controller.log_plans.size() == 0: return "AI 沒有出招計畫"
 	return ""

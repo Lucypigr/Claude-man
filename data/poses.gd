@@ -41,6 +41,11 @@ const P := {
 	"slash_antic":  {"spine": -40, "head": 20, "ua_f": 150, "fa_f": 170, "ua_b": 160, "fa_b": 175, "th_f": 20, "sh_f": 100, "th_b": 150, "sh_b": 170},
 	"slash_hit":    {"spine": -22, "head": 25, "ua_f": 5, "fa_f": -5, "ua_b": 170, "fa_b": 180, "th_f": 15, "sh_f": 95, "th_b": 160, "sh_b": 175},
 	"super_burst":  {"spine": -90, "head": -20, "ua_f": -35, "fa_f": -45, "ua_b": -145, "fa_b": -135, "th_f": 55, "sh_f": 75, "th_b": 125, "sh_b": 105},
+	# ---- M03 ----
+	"guard_block": {"spine": -78, "head": 10, "ua_f": 25, "fa_f": -85, "ua_b": 45, "fa_b": -88, "th_f": 55, "sh_f": 105, "th_b": 125, "sh_b": 80},
+	"hurt":   {"spine": -112, "head": -20, "ua_f": 160, "fa_f": 190, "ua_b": 130, "fa_b": 160, "th_f": 70, "sh_f": 95, "th_b": 115, "sh_b": 90},
+	"tumble": {"spine": -160, "head": -30, "ua_f": 200, "fa_f": 230, "ua_b": -40, "fa_b": -10, "th_f": 20, "sh_f": 60, "th_b": 100, "sh_b": 140},
+	"down":   {"spine": 182, "head": 0, "ua_f": 150, "fa_f": 170, "ua_b": 200, "fa_b": 185, "th_f": 2, "sh_f": 4, "th_b": -4, "sh_b": 2},
 	"flykick":    {"spine": -122, "head": -15, "ua_f": 205, "fa_f": 222, "ua_b": -150, "fa_b": -172, "th_f": -6, "sh_f": -6, "th_b": 115, "sh_b": 175},
 }
 

@@ -1,7 +1,7 @@
 # HANDOFF
-- 版本：M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
+- 版本：M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
 - 結構：data/feel.gd（手感參數）、data/moves.gd（招式資料）、data/poses.gd（骨架/姿勢/繪製）、
-  scripts/player.gd（狀態機）、scripts/dummy.gd、scripts/fx.gd、scripts/main.gd（場地/停頓/命中/除錯）
+  scripts/fighter.gd（角色狀態機，M03 前為 player.gd）、scripts/dummy.gd、scripts/fx.gd、scripts/main.gd（場地/停頓/命中/除錯）
 - 新增招式：poses.gd 加姿勢 → moves.gd 加一筆 → 需要接招就在 feel.gd 的 CANCEL 加時間窗
 - 測試：godot --headless --path . -s tests/run_tests.gd；截圖：xvfb-run godot --path . -s tests/shots.gd
 - 已知問題：木樁擊飛旋轉時 hurtbox 仍為直立矩形；尚未在實體鍵盤上試玩
@@ -10,3 +10,7 @@
 - 加中文字到程式後要重新產生 assets/ui_font.otf（pyftsubset，見 DEVLOG），否則網頁版缺字
 - 測試輸入注意：test_input 要在物理幀開始前設定（tests 的 step() 已處理）
 - 已知問題（M02）：必殺可在任何招式中途發動（含空中）；木樁旋轉時 hurtbox 仍為直立矩形
+- M03：fighter.gd + controller（keyboard/ai/scripted）；match.gd 回合流程；main.gd 模式（versus/training）
+- AI 參數：data/feel.gd 的 AI；防禦參數：GUARD_*；回合參數：ROUND_*、KO_*
+- 測試：godot --headless --fixed-fps 60 --path . -s tests/run_tests.gd；AI 對戰：-s tests/ai_matches.gd（約 1 分鐘）
+- 已知問題（M03）：AI 不會空中防禦/對空攔截；必殺可在空中發動；AI 偶爾在對手倒地時走近被起身反擊

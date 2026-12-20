@@ -181,6 +181,7 @@ func tick(dt: float) -> void:
 		hang_t = 0
 	if is_on_floor() and not was_on_floor and state != "attack":
 		land_t = Feel.LAND_TIME
+		_sfx("land")
 	was_on_floor = is_on_floor()
 	if state in ["idle", "run", "air"]:
 		if not is_on_floor(): state = "air"
@@ -226,6 +227,9 @@ func on_hit_confirm(target: Node2D, prof: Dictionary, hang: bool) -> void:
 	if hang and not is_on_floor():
 		hang_t = Feel.AIR_HANG_TIME
 		velocity.y = minf(velocity.y, Feel.AIR_HANG_POP)
+
+func _sfx(name: String) -> void:
+	if game and game.has_method("sfx"): game.sfx(name)
 
 func _face_opponent() -> void:
 	var dx: float = opponent.global_position.x - global_position.x
@@ -330,6 +334,7 @@ func _tick_hurt(dt: float) -> void:
 			else:
 				state = "down"; down_t = Feel.DOWN_TIME
 				juggle_hits = 0; hang_t = 0
+				_sfx("thud")
 
 ## 回合開始時重置（能量保留）。
 func reset_for_round(x: float, face: int) -> void:
@@ -357,6 +362,7 @@ func start_move(name: String) -> void:
 	hit_ids = []
 	for h in move.hits: hit_ids.append([])
 	trail_life = move.get("trail_life", Feel.TRAIL_LIFE)
+	if name == "super": _sfx("super_start")
 	if name.begins_with("air"): air_light_used += 1
 	from_pose = pose.duplicate()
 	charging = move.has("charge")
@@ -392,6 +398,10 @@ func _tick_attack(dt: float, inp: Dictionary) -> void:
 		velocity.x = move_toward(velocity.x, 0, Feel.ATTACK_FRICTION * dt)
 	for h in current_hitboxes():
 		game.check_hit(self, h.rect, h.hit, hit_ids[h.seg], 1.0 + Feel.HEAVY_CHARGE_BONUS * charge_ratio())
+	if not move.is_empty() and prev_t <= float(move.active.y) and move_t > float(move.active.y) and not charging:
+		var any_hit := false
+		for ids in hit_ids: if ids.size() > 0: any_hit = true
+		if not any_hit: _sfx("whiff")
 	if move.is_empty() or state != "attack": return
 	# 上挑命中後，收招中按跳躍可直接追擊
 	if move_name == "launcher" and chase_t > 0 and (inp.get("jump", false) or inp.get("upjump", false)):
@@ -415,6 +425,7 @@ func _tick_attack(dt: float, inp: Dictionary) -> void:
 	# 空中招式落地立即中斷，正常落地
 	if move.get("air", false) and is_on_floor() and move_t > 0.03:
 		if move_name == "slam": game.add_shake(6.0)
+		_sfx("land")
 		state = "idle"; move = {}; move_name = ""
 		land_t = Feel.LAND_TIME
 		return

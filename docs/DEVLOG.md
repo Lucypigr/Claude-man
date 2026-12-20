@@ -49,3 +49,21 @@
   難度：新手型 vs 簡單 4-0、vs 普通 2-4、vs 困難 0-4；困難 vs 簡單 4-0
 - CI：測試改用 --fixed-fps 60（加速），新增 AI 自動對戰步驟
 - 待辦：iPhone 實機對戰手感、AI 空中防禦/對空、M04 主選單/音效/場景美術
+
+## 2026-12-20 M04：場景、UI 與音效
+- 還原點：commit f453538（M03 完成狀態）
+- 素材（皆記錄於 ASSET_CREDITS.md）：Kenney Impact Sounds、Interface Sounds、Kenney Future 字型（CC0）；
+  HydroGene「JRPG Epic Rock Battle Theme #1」loop（CC0）；揮空音效為程式生成 Placeholder
+  - kenney.nl / opengameart.org 在開發環境被網路設定擋住：授權以網頁讀取確認，檔案改從 GitHub 上內附 CC0 授權的副本取得
+  - Loppansson/kenney-impact-sounds-for-godot 已無法存取，改用其分支 Boyquotes/kenney-impact-sounds-for-godot
+  - BGM intro 檔取不到，只用 loop 版（OGG，loop=true）
+- scripts/audio.gd：音效池（10 聲道、同種 3 個）、音高 ±8%、Music/SFX bus、必殺與 KO 慢動作降 BGM、
+  音量存 user://settings.cfg、網頁版第一次點擊/觸控/按鍵後才播 BGM
+- 每種命中有對應音效（Feel.HIT 的 sfx 欄位）：輕擊、重擊、上挑、下砸、必殺快打、必殺爆發；另有格擋、揮空、落地、倒地重摔、KO、必殺發動、選單音效
+- scripts/background.gd：天空漸層、月亮、3 層視差剪影（遠山＋城市、中景建築、近景欄杆），地面亮邊
+- scripts/menus.gd：主選單（STICKFIGHT、VERSUS→難度、TRAINING、SETTINGS）、設定（BGM/SFX 滑桿）、暫停（RESUME/RESTART/SETTINGS/MAIN MENU）、比賽結束（REMATCH/MAIN MENU）
+- 對戰 HUD 正式樣式：斜切血條＋延遲白色殘條、低血閃爍、能量條（四格、滿時閃爍＋MAX）、計時器框、回合數、勝場點；
+  ROUND N / FIGHT! / K.O. / TIME / YOU WIN / YOU LOSE 彈出動畫；KO 畫面閃白
+- 鍵盤：Esc/P 暫停；觸控：畫面上方 II 暫停鍵；選單/暫停時觸控按鍵停用，觸控按鍵改為與選單一致的樣式
+- AI：起身與防住後反擊也從多種招式組合挑選（避免一直出同一招）
+- 測試：run_tests.gd 40/40（M01–M03 32 項回歸 + M04 8 項）；ai_matches.gd 25 場 problems=0；網頁版手機比例實測選單觸控

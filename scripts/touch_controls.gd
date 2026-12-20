@@ -7,6 +7,8 @@ const R := 62.0
 var buttons: Array = []     # {action, label, center, r}
 var fingers := {}           # 手指 index -> action
 var force_show := false
+var enabled := true          # 選單/暫停時停用（M04）
+var touched_once := false
 var is_ready_fn: Callable   # 回傳某動作目前是否可用（必殺能量未滿時為 false）
 
 func _ready() -> void:
@@ -26,9 +28,15 @@ func _ready() -> void:
 		{"action": "guard",  "label": "防", "center": Vector2(400, 645), "r": R * 0.8},
 	]
 
+func _process(_dt: float) -> void:
+	visible = enabled and (force_show or touched_once or DisplayServer.is_touchscreen_available())
+	if not enabled and not fingers.is_empty():
+		for idx in fingers.keys(): _release(fingers[idx], idx)
+
 func _input(e: InputEvent) -> void:
+	if not enabled: return
 	if e is InputEventScreenTouch or e is InputEventScreenDrag:
-		visible = true
+		touched_once = true
 		var idx: int = e.index
 		var pos: Vector2 = get_canvas_transform().affine_inverse() * e.position
 		var hit := ""
@@ -69,8 +77,10 @@ func _draw() -> void:
 		var held := is_held(b.action)
 		var usable: bool = is_ready_fn.call(b.action) if is_ready_fn.is_valid() else true
 		var a := 1.0 if usable else 0.35
-		var ring := Color(1, 0.85, 0.3, 0.9) if (b.action == "super" and usable) else Color(1, 1, 1, 0.55 * a)
-		draw_circle(b.center, b.r, Color(1, 1, 1, (0.28 if held else 0.12) * a))
+		# 與選單按鈕同樣式：深色半透明底、白框；按下或必殺可用時金框
+		var ring := Color(1, 0.85, 0.35, 0.95) if (held or (b.action == "super" and usable)) else Color(1, 1, 1, 0.55 * a)
+		draw_circle(b.center, b.r, Color(0.07, 0.06, 0.13, (0.75 if held else 0.45) * a))
+		if held: draw_circle(b.center, b.r, Color(1, 0.85, 0.35, 0.18))
 		draw_arc(b.center, b.r, 0, TAU, 40, ring, 3, true)
 		var fs := int(b.r * 0.6)
 		var sz := font.get_string_size(b.label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs)

@@ -1,5 +1,5 @@
 # HANDOFF
-- 版本：M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
+- 版本：M04 場景、UI 與音效（2026-12-20）；M03 AI 對手與 1v1 對戰（2026-12-20）；M02 招式擴充與空中連段（2026-12-20）；M01 第一階段原型（2026-12-19），Godot 4.3+，主場景 main.tscn
 - 結構：data/feel.gd（手感參數）、data/moves.gd（招式資料）、data/poses.gd（骨架/姿勢/繪製）、
   scripts/fighter.gd（角色狀態機，M03 前為 player.gd）、scripts/dummy.gd、scripts/fx.gd、scripts/main.gd（場地/停頓/命中/除錯）
 - 新增招式：poses.gd 加姿勢 → moves.gd 加一筆 → 需要接招就在 feel.gd 的 CANCEL 加時間窗
@@ -14,3 +14,7 @@
 - AI 參數：data/feel.gd 的 AI；防禦參數：GUARD_*；回合參數：ROUND_*、KO_*
 - 測試：godot --headless --fixed-fps 60 --path . -s tests/run_tests.gd；AI 對戰：-s tests/ai_matches.gd（約 1 分鐘）
 - 已知問題（M03）：AI 不會空中防禦/對空攔截；必殺可在空中發動；AI 偶爾在對手倒地時走近被起身反擊
+- M04：audio.gd（音效/BGM/設定）、background.gd、menus.gd；main.gd 有 screen（menu/game）與 paused；start_mode 預設 menu（測試可設 versus/training 直接進遊戲）
+- 新增音效：在 audio.gd 的 SFX 加一筆，檔案放 assets/audio/，並更新 ASSET_CREDITS.md（測試會檢查每個檔案都有列出）
+- 揮空 Placeholder 生成方式：帶通濾波白噪音、中心頻率 1.8k→4.4kHz 滑動、sin^1.5 包絡、0.18–0.24 秒（M04 對話中的 Python 腳本）
+- 已知問題（M04）：沒有 BGM intro；Web 版 2D MSAA 不支援（只有警告）；KO 閃白強度固定

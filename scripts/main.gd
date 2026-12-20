@@ -1,5 +1,5 @@
 extends Node2D
-## 場地與遊戲總管：對戰（玩家 vs AI，三戰兩勝）與訓練場（木樁）兩種模式。
+## 場地與遊戲總管：主選單、對戰（玩家 vs AI，三戰兩勝）與訓練場（木樁）、暫停、設定。
 ## 統一處理打擊停頓、畫面震動、命中判定（依陣營）、必殺放慢/變暗、除錯顯示與 HUD。
 
 const FLOOR_Y := 620.0
@@ -9,7 +9,7 @@ const FIGHTER := preload("res://scripts/fighter.gd")
 const AI_CTRL := preload("res://scripts/ai_controller.gd")
 const KEYBOARD := preload("res://scripts/keyboard_controller.gd")
 
-var start_mode := "versus"   # 開始時的模式：versus / training（測試可在加入場景前修改）
+var start_mode := "menu"     # 開始畫面：menu / versus / training（測試可在加入場景前修改）
 var mode := ""
 var difficulty := "normal"   # easy / normal / hard
 var ai_vs_ai := false        # 測試用：玩家角色也交給 AI
@@ -39,13 +39,25 @@ var dim_layer: Node2D
 var hud: Node2D
 # ---- M03 ----
 var ui: CanvasLayer
-var btn_mode: Button
-var btn_diff: Button
-var btn_restart: Button
+var btn_restart: Button     # 比賽結束的 REMATCH 按鈕（M03 測試相容）
+# ---- M04 ----
+var screen := "menu"        # menu / game
+var paused := false
+var audio: Node
+var bg: Node2D
+var menus: CanvasLayer
+var flash_rect: ColorRect
+var flash := 0.0
 
 func _ready() -> void:
 	_setup_input()
 	_build_world()
+	audio = Node.new()
+	audio.set_script(load("res://scripts/audio.gd"))
+	add_child(audio)
+	bg = Node2D.new()
+	bg.set_script(load("res://scripts/background.gd"))
+	add_child(bg)
 	dim_layer = Node2D.new()
 	dim_layer.z_index = 3
 	dim_layer.draw.connect(func(): if dim > 0.01: dim_layer.draw_rect(Rect2(-200, -200, 1680, 1120), Color(0, 0, 0.03, dim)))
@@ -69,7 +81,7 @@ func _ready() -> void:
 	touch.is_ready_fn = func(action): return action != "super" or (player != null and player.meter >= Feel.METER_MAX)
 	ui.add_child(touch)
 	info = Label.new()
-	info.position = Vector2(16, 10)
+	info.position = Vector2(16, 100)
 	info.add_theme_font_size_override("font_size", 18)
 	info.modulate = Color(1, 1, 1, 0.75)
 	ui.add_child(info)
@@ -80,27 +92,76 @@ func _ready() -> void:
 	match_ctl.set_script(load("res://scripts/match.gd"))
 	match_ctl.game = self
 	ui.add_child(match_ctl)
-	btn_mode = _button(Vector2(500, 96), func(): set_mode("training" if mode == "versus" else "versus"))
-	btn_diff = _button(Vector2(640, 96), func(): cycle_difficulty())
-	btn_restart = _button(Vector2(570, 420), func(): restart_match())
-	set_mode(start_mode)
+	flash_rect = ColorRect.new()
+	flash_rect.size = Vector2(1280, 720)
+	flash_rect.color = Color(1, 1, 1, 0)
+	flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(flash_rect)
+	menus = CanvasLayer.new()
+	menus.set_script(load("res://scripts/menus.gd"))
+	menus.game = self
+	add_child(menus)
+	btn_restart = menus.btn_rematch
+	if start_mode == "menu": go_menu()
+	else: set_mode(start_mode)
 
-func _button(pos: Vector2, cb: Callable) -> Button:
-	var b := Button.new()
-	b.position = pos
-	b.size = Vector2(130, 34)
-	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_font_size_override("font_size", 16)
-	b.modulate = Color(1, 1, 1, 0.8)
-	b.pressed.connect(cb)
-	ui.add_child(b)
-	return b
+# ---------------- 畫面流程（M04） ----------------
+func sfx(name: String, pitch := 1.0) -> void:
+	if audio: audio.play(name, pitch)
+
+func flash_white(a := 0.85) -> void:
+	flash = maxf(flash, a)
+
+func go_menu() -> void:
+	_clear_actors()
+	screen = "menu"
+	paused = false
+	mode = ""
+	match_ctl.visible = false
+	menus.over_box.visible = false
+	menus.set_in_game(false)
+	touch.enabled = false
+	info.text = ""
+	menus.show_panel("main")
+
+func start_versus(diff: String) -> void:
+	difficulty = diff
+	set_mode("versus")
+
+func start_training() -> void:
+	set_mode("training")
+
+func pause_game() -> void:
+	if screen != "game" or paused: return
+	paused = true
+	touch.enabled = false
+	sfx("ui_open")
+	menus.show_panel("pause")
+
+func resume_game() -> void:
+	paused = false
+	touch.enabled = true
+	sfx("ui_close")
+	menus.show_panel("")
+
+func restart_current() -> void:
+	paused = false
+	touch.enabled = true
+	menus.show_panel("")
+	if mode == "versus": restart_match()
+	else: set_mode(mode)
+
+func _clear_actors() -> void:
+	for a in [player, enemy, dummy]:
+		if a != null and is_instance_valid(a): a.queue_free(); remove_child(a)
+	player = null; enemy = null; dummy = null
+	actors = []; targets = []
 
 func _setup_input() -> void:
 	var map := {
 		"move_left": [KEY_A], "move_right": [KEY_D], "jump": [KEY_SPACE], "up_jump": [KEY_W], "aim_up": [KEY_W], "super": [KEY_L],
 		"dash": [KEY_SHIFT], "light": [KEY_J], "heavy": [KEY_K], "debug": [KEY_F1],
-		"guard": [KEY_S], "mode": [KEY_F2], "difficulty": [KEY_F3], "restart": [KEY_R],
+		"guard": [KEY_S], "mode": [KEY_F2], "difficulty": [KEY_F3], "restart": [KEY_R], "pause": [KEY_ESCAPE, KEY_P],
 	}
 	for action in map:
 		if not InputMap.has_action(action):
@@ -141,10 +202,13 @@ func _new_fighter(team: int, x: float, col: Color, back: Color) -> CharacterBody
 	return f
 
 func set_mode(m: String) -> void:
-	for a in [player, enemy, dummy]:
-		if a != null and is_instance_valid(a): a.queue_free(); remove_child(a)
-	player = null; enemy = null; dummy = null
+	_clear_actors()
 	mode = m
+	screen = "game"
+	paused = false
+	menus.show_panel("")
+	menus.set_in_game(true)
+	touch.enabled = true
 	hitstop = 0.0; time_scale = 1.0; dim = 0.0
 	player = _new_fighter(0, 420, Color(0.95, 0.97, 1.0), Color(0.55, 0.62, 0.75))
 	player.controller = AI_CTRL.new(difficulty) if ai_vs_ai else KEYBOARD.new()
@@ -167,7 +231,6 @@ func set_mode(m: String) -> void:
 		actors = [player, dummy]
 		targets = [dummy]
 	match_ctl.visible = m == "versus"
-	_update_buttons()
 
 func cycle_difficulty() -> void:
 	var order := ["easy", "normal", "hard"]
@@ -177,18 +240,17 @@ func set_difficulty(d: String) -> void:
 	difficulty = d
 	if enemy != null: enemy.controller.set_difficulty(d)
 	if ai_vs_ai and player != null: player.controller.set_difficulty(d)
-	_update_buttons()
 
 func restart_match() -> void:
 	if mode == "versus": match_ctl.restart()
 
-func _update_buttons() -> void:
-	btn_mode.text = "模式：對戰" if mode == "versus" else "模式：訓練場"
-	btn_diff.text = "難度：" + {"easy": "簡單", "normal": "普通", "hard": "困難"}[difficulty]
-	btn_diff.visible = mode == "versus"
-	btn_restart.text = "重新開始"
-
 func _unhandled_input(e: InputEvent) -> void:
+	if e.is_action_pressed("pause"):
+		if screen == "game":
+			if paused and menus.current_panel() == "pause": resume_game()
+			elif not paused: pause_game()
+		return
+	if screen != "game": return
 	if e.is_action_pressed("debug"): debug = not debug
 	elif e.is_action_pressed("mode"): set_mode("training" if mode == "versus" else "versus")
 	elif e.is_action_pressed("difficulty"): cycle_difficulty()
@@ -199,6 +261,11 @@ func _fighters() -> Array:
 	return [player, enemy] if enemy != null else [player]
 
 func _physics_process(dt: float) -> void:
+	flash = move_toward(flash, 0.0, dt * 2.2)
+	flash_rect.color.a = flash
+	if screen != "game" or paused or player == null:
+		audio.duck = false
+		return
 	for f in _fighters(): f.capture_input()
 	time_scale = 1.0
 	var want_dim := 0.0
@@ -219,12 +286,22 @@ func _physics_process(dt: float) -> void:
 	if shake < 0.3: shake = 0.0
 	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake
 	_update_info()
-	btn_restart.visible = mode == "versus" and match_ctl.state == "over"
+	var over: bool = mode == "versus" and match_ctl.state == "over"
+	if over and not menus.over_box.visible: btn_rematch_focus()
+	menus.over_box.visible = over
+	audio.duck = dim > 0.1 or time_scale < 0.99
+	var fx_x: float = player.global_position.x
+	if enemy != null: fx_x = (player.global_position.x + enemy.global_position.x) * 0.5
+	elif dummy != null: fx_x = (player.global_position.x + dummy.global_position.x) * 0.5
+	bg.focus_x = lerpf(bg.focus_x, fx_x, 0.08)
 	queue_redraw()
 	debug_layer.queue_redraw()
 	dim_layer.queue_redraw()
 	hud.queue_redraw()
 	if touch.visible: touch.queue_redraw()   # 必殺鍵依能量即時變色
+
+func btn_rematch_focus() -> void:
+	menus.btn_rematch.grab_focus.call_deferred()
 
 func _update_info() -> void:
 	if mode == "versus":
@@ -280,6 +357,7 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 			hitstop = maxf(hitstop, Feel.GUARD_HITSTOP)
 			add_shake(Feel.GUARD_SHAKE)
 			fx.block_burst(point, dir)
+			sfx("guard")
 			if attacker.move_name != "super":
 				attacker.meter = minf(Feel.METER_MAX, attacker.meter + Feel.METER_GAIN * 0.3)
 			continue
@@ -294,16 +372,9 @@ func check_hit(attacker: Node2D, hb: Rect2, hit_name: String, hit_ids: Array, mu
 		last_shake = float(prof.shake) * mult
 		add_shake(last_shake)
 		fx.burst(point, dir, int(prof.sparks), 1.0 if not prof.launch else 1.4)
+		sfx(prof.get("sfx", "hit_light"))
 
-func _draw() -> void:
-	draw_rect(Rect2(-100, -100, 1480, 920), Color(0.07, 0.07, 0.1))
-	for i in 12:
-		var x := 60.0 + i * 110.0
-		draw_line(Vector2(x, 0), Vector2(x, FLOOR_Y), Color(1, 1, 1, 0.03), 2)
-	draw_rect(Rect2(-100, FLOOR_Y, 1480, 300), Color(0.15, 0.15, 0.2))
-	draw_line(Vector2(WALL_L, FLOOR_Y), Vector2(WALL_R, FLOOR_Y), Color(0.6, 0.6, 0.75), 3)
-	draw_rect(Rect2(-100, -100, WALL_L + 100, 920), Color(0.12, 0.12, 0.17))
-	draw_rect(Rect2(WALL_R, -100, 200, 920), Color(0.12, 0.12, 0.17))
+## 背景改由 background.gd 繪製（M04）。
 
 func _draw_debug() -> void:
 	if not debug: return

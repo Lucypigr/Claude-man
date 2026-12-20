@@ -110,7 +110,7 @@ func _wakeup(obs: Dictionary) -> void:
 		if r < float(p.guard): _set_mode("guard", randf_range(0.35, 0.6)); return
 		r -= float(p.guard)
 		if r < float(p.evade) * 2.0: _set_mode("evade", 0.35); return
-		if randf() < float(p.aggro) * 0.5: _start_plan("poke"); return
+		if randf() < float(p.aggro) * 0.5: _start_plan(_pick_plan({"poke": 1.5, "jabs": 1.5, "launch": 0.6})); return
 	_set_mode("space", 0.2)
 
 func _dir_to(x: float) -> int:
@@ -127,7 +127,7 @@ func _decide(obs: Dictionary) -> void:
 	if f.meter >= Feel.METER_MAX and dist < 170 and randf() < float(p.super):
 		_start_plan("super"); return
 	if obs.recovering and dist < 150 and randf() < float(p.aggro):
-		_start_plan("jabs" if randf() < float(p.combo) else "poke"); return
+		_start_plan(_pick_plan({"jabs": 2.0 * float(p.combo), "poke": 1.0, "launch": 1.2 * float(p.combo), "route": 1.0 * float(p.combo)})); return
 	if dist < 90 and randf() < float(p.evade):
 		_set_mode("evade", 0.35); return
 	if dist > 300:
@@ -142,8 +142,8 @@ func _decide(obs: Dictionary) -> void:
 		elif r < float(p.aggro): _set_mode("approach", 0.4)
 		else: _set_mode("space", randf_range(0.3, 0.6))
 
-func _pick_plan() -> String:
-	var w := {"jabs": 3.0, "route": 2.5 * float(p.combo), "launch": 1.5, "poke": 1.5, "heavy": 1.0}
+func _pick_plan(w := {}) -> String:
+	if w.is_empty(): w = {"jabs": 3.0, "route": 2.5 * float(p.combo), "launch": 1.5, "poke": 1.5, "heavy": 1.0}
 	var total := 0.0
 	for k in w:
 		if k in recent: w[k] *= 0.25       # 最近用過的降低權重
@@ -258,7 +258,7 @@ func _run_mode(dt: float, obs: Dictionary) -> Dictionary:
 			if _punish_ready and f.stun_t <= 0 and (obs.recovering or not obs.attacking) and dist < 150:
 				_punish_ready = false
 				if randf() < float(p.aggro):
-					_start_plan("jabs" if randf() < float(p.combo) else "poke")
+					_start_plan(_pick_plan({"jabs": 2.0 * float(p.combo), "poke": 1.0, "launch": 1.2 * float(p.combo), "heavy": 0.4}))
 					return _run_combo(dt, obs)
 			return {"guard": true}
 		"evade":

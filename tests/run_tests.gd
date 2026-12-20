@@ -43,6 +43,15 @@ func _init() -> void:
 	await _run_vs("M03 開場期間不能操作", t_intro_lock)
 	await _run_vs("M03 觸控防禦鍵", t_touch_guard)
 	await _run_vs("M03 AI：會接近、攻擊並造成傷害（普通難度 15 秒）", t_ai_basic, false)
+	# ---- M04 ----
+	await _run_menu("M04 素材：所有音訊/字型引用有效且列在 ASSET_CREDITS.md", t_assets)
+	await _run_menu("M04 選單流程：主選單→對戰(難度)→暫停→主選單→訓練場→設定→返回", t_menu_flow)
+	await _run_menu("M04 設定：音量調整生效且重開後保留", t_settings_persist)
+	await _run_vs("M04 音效：各招式命中音效不同、格擋、揮空、落地、KO", t_sfx_map)
+	await _run_menu("M04 音效池：音高隨機 ±8%、同種音效同時播放上限", t_sfx_pool)
+	await _run_vs("M04 BGM：循環、必殺/KO 慢動作降音量、KO 閃白", t_bgm_duck)
+	await _run_menu("M04 網頁自動播放：第一次互動後才開始播音樂", t_web_unlock)
+	await _run_vs("M04 觸控：選單/暫停時停用；按鍵不壓到 HUD 與暫停鍵", t_touch_m04)
 	print("==== RESULT passed=%d failed=%d ====" % [passed, failed])
 	quit(0 if failed == 0 else 1)
 
@@ -81,11 +90,23 @@ func _run_vs(name: String, f: Callable, freeze_ai := true) -> void:
 	else:
 		failed += 1; print("FAIL  ", name, "  -> ", err)
 
+func _run_menu(name: String, f: Callable) -> void:
+	if main: main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)          # 預設 start_mode = "menu"
+	await process_frame
+	p = null; e = null; d = null
+	var err = await f.call()
+	if err == null or err == "":
+		passed += 1; print("PASS  ", name)
+	else:
+		failed += 1; print("FAIL  ", name, "  -> ", err)
+
 func step(n := 1, inp := {}) -> void:
 	for i in n:
-		p.test_input = inp
+		if p: p.test_input = inp
 		await physics_frame
-	p.test_input = {}
+	if p: p.test_input = {}
 
 func press(key: String) -> void:
 	await step(1, {key: true})
@@ -614,7 +635,7 @@ func t_match_flow():
 		await step(2)
 	var ok := await wait_until(func(): return m.state == "over", 400)
 	if not ok: return "比賽沒有結束（%s）" % m.state
-	if m.match_winner != 0 or m.banner != "你贏了！": return "比賽結果錯誤 %d %s" % [m.match_winner, m.banner]
+	if m.match_winner != 0 or m.banner != "YOU WIN": return "比賽結果錯誤 %d %s" % [m.match_winner, m.banner]
 	if not main.btn_restart.visible: return "沒有顯示重新開始"
 	main.restart_match()
 	if m.wins != [0, 0] or m.round_no != 1 or m.state != "intro": return "重新開始沒有重置"
@@ -624,7 +645,7 @@ func t_match_flow():
 	p.hp = 0; e.hp = 0
 	await step(2)
 	ok = await wait_until(func(): return m.state == "over", 400)
-	if not ok or m.match_winner != -1 or m.banner != "平手": return "比賽平手錯誤 %d %s" % [m.match_winner, m.banner]
+	if not ok or m.match_winner != -1 or m.banner != "DRAW GAME": return "比賽平手錯誤 %d %s" % [m.match_winner, m.banner]
 	return ""
 
 func t_intro_lock():
@@ -661,4 +682,223 @@ func t_ai_basic():
 	if absf(e.position.x - x0) < 50: return "AI 沒有移動"
 	if p.hp >= hp0: return "AI 15 秒內沒有造成傷害"
 	if e.controller.log_plans.size() == 0: return "AI 沒有出招計畫"
+	return ""
+
+# ================= M04 =================
+func t_assets():
+	var a = main.audio
+	if a.missing.size() > 0: return "遺失音訊 %s" % [a.missing]
+	for fp in ["res://assets/fonts/kenney_future.ttf", "res://assets/ui_font.otf", a.BGM]:
+		if not ResourceLoader.exists(fp): return "遺失 %s" % fp
+	var credits := FileAccess.get_file_as_string("res://ASSET_CREDITS.md")
+	if credits == "": return "找不到 ASSET_CREDITS.md"
+	for dir in ["res://assets/audio/sfx", "res://assets/audio/ui", "res://assets/audio/bgm", "res://assets/fonts"]:
+		for fn in DirAccess.get_files_at(dir):
+			if fn.ends_with(".import"): continue
+			if not ("`" + fn + "`") in credits: return "%s/%s 沒有列在 ASSET_CREDITS.md" % [dir, fn]
+	for name in a.SFX:
+		for fn in a.SFX[name].files:
+			var dir: String = a.SFX[name].get("dir", "sfx")
+			if not FileAccess.file_exists("res://assets/audio/%s/%s" % [dir, fn]) and not ResourceLoader.exists("res://assets/audio/%s/%s" % [dir, fn]):
+				return "%s 引用不存在的 %s" % [name, fn]
+	if a.streams["hit_light"].size() != 3: return "音效載入數量錯誤"
+	return ""
+
+func _press_btn(b: Button) -> void:
+	b.pressed.emit()
+	await process_frame
+
+func _find_btn(text: String) -> Button:
+	return _find_in(main.menus.root, text)
+
+func _find_in(n: Node, text: String) -> Button:
+	for c in n.get_children():
+		if c is Button and c.text == text and c.is_visible_in_tree(): return c
+		var r := _find_in(c, text)
+		if r: return r
+	return null
+
+func t_menu_flow():
+	var m = main.menus
+	if main.screen != "menu" or m.current_panel() != "main": return "沒有顯示主選單（%s/%s）" % [main.screen, m.current_panel()]
+	if main.player != null: return "主選單不應有角色"
+	await _press_btn(_find_btn("VERSUS"))
+	if m.current_panel() != "difficulty": return "沒有進入難度選擇"
+	await _press_btn(_find_btn("BACK"))
+	if m.current_panel() != "main": return "BACK 沒有回主選單"
+	await _press_btn(_find_btn("VERSUS"))
+	await _press_btn(_find_btn("HARD"))
+	if main.screen != "game" or main.mode != "versus" or main.difficulty != "hard": return "沒有以困難進入對戰"
+	if main.enemy == null or main.enemy.controller.difficulty != "hard": return "AI 難度錯誤"
+	await step(120)
+	main.pause_game()
+	if not main.paused or m.current_panel() != "pause": return "暫停沒有顯示選單"
+	var t0: float = main.match_ctl.time_left
+	var x0: float = main.enemy.position.x
+	await step(90)
+	if main.match_ctl.time_left != t0 or main.enemy.position.x != x0: return "暫停時遊戲仍在進行"
+	await _press_btn(_find_btn("RESUME"))
+	if main.paused: return "RESUME 沒有繼續"
+	await step(30)
+	main.pause_game()
+	await _press_btn(_find_btn("RESTART"))
+	if main.paused or main.match_ctl.round_no != 1 or main.match_ctl.state != "intro": return "RESTART 沒有重新開始"
+	main.pause_game()
+	await _press_btn(_find_btn("MAIN MENU"))
+	if main.screen != "menu" or main.player != null or m.current_panel() != "main": return "沒有回到主選單"
+	await _press_btn(_find_btn("TRAINING"))
+	if main.mode != "training" or main.dummy == null: return "沒有進入訓練場"
+	main.pause_game()
+	await _press_btn(_find_btn("MAIN MENU"))
+	await _press_btn(_find_btn("SETTINGS"))
+	if m.current_panel() != "settings": return "沒有進入設定"
+	await _press_btn(_find_btn("BACK"))
+	if m.current_panel() != "main": return "設定 BACK 沒有回主選單"
+	# 從暫停選單進設定再返回暫停
+	await _press_btn(_find_btn("TRAINING"))
+	main.pause_game()
+	await _press_btn(_find_btn("SETTINGS"))
+	await _press_btn(_find_btn("BACK"))
+	if m.current_panel() != "pause": return "暫停→設定→BACK 沒有回暫停選單"
+	return ""
+
+func t_settings_persist():
+	var a = main.audio
+	var old := [a.bgm_volume, a.sfx_volume]
+	main.menus.open_settings("main")
+	main.menus.bgm_slider.value = 35
+	main.menus.sfx_slider.value = 55
+	if absf(a.bgm_volume - 0.35) > 0.001 or absf(a.sfx_volume - 0.55) > 0.001: return "滑桿沒有改變音量"
+	var bus_db := AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Music"))
+	if absf(bus_db - linear_to_db(0.35)) > 0.1: return "Music bus 音量沒有生效（%.1f dB）" % bus_db
+	main.queue_free(); await process_frame
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var b = main.audio
+	var ok: bool = absf(b.bgm_volume - 0.35) < 0.001 and absf(b.sfx_volume - 0.55) < 0.001
+	b.set_bgm_volume(old[0]); b.set_sfx_volume(old[1])      # 還原
+	if not ok: return "重開後沒有保留（%.2f, %.2f）" % [b.bgm_volume, b.sfx_volume]
+	if main.menus.bgm_slider.value != 0 and false: return ""
+	return ""
+
+func t_sfx_map():
+	var a = main.audio
+	var want := {"light": "hit_light", "heavy": "hit_heavy", "finisher": "hit_heavy", "launcher": "hit_launcher",
+		"slam": "hit_slam", "super_hit": "hit_super", "super_final": "hit_super_final", "air_light": "hit_light", "dash_slash": "hit_heavy"}
+	for hit in want:
+		a.play_log = {}
+		await _face_off()
+		e.hp = e.max_hp; e.reset_for_round(590, -1)
+		await step(2)
+		main.check_hit(p, e.hurtbox(), hit, [], 1.0)
+		if a.play_log.get(want[hit], 0) != 1: return "%s 命中沒有播放 %s（%s）" % [hit, want[hit], a.play_log]
+		await step(80)
+	var cats := ["hit_light", "hit_heavy", "hit_launcher", "hit_slam", "hit_super_final"]
+	var files := {}
+	for c in cats: files[a.SFX[c].files[0]] = true
+	if files.size() != cats.size(): return "輕/重/上挑/下砸/必殺 的音效檔不應相同"
+	# 格擋
+	a.play_log = {}
+	await _face_off()
+	e.test_input = {"guard": true}; await step(3); e.test_input = {"guard": true}
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	if a.play_log.get("guard", 0) != 1: return "格擋沒有音效"
+	e.test_input = {}
+	# 揮空：遠距離出拳
+	a.play_log = {}
+	p.position.x = 150; e.position.x = 1000
+	await step(5)
+	await press("light")
+	await wait_until(func(): return p.state != "attack", 60)
+	if a.play_log.get("whiff", 0) < 1: return "揮空沒有音效"
+	if a.play_log.has("hit_light"): return "揮空不應有命中音"
+	# 落地
+	a.play_log = {}
+	await press("jump")
+	await wait_until(func(): return not p.is_on_floor(), 20)
+	await wait_until(func(): return p.is_on_floor(), 90)
+	await step(2)
+	if a.play_log.get("land", 0) < 1: return "落地沒有音效"
+	# KO
+	a.play_log = {}
+	await _face_off()
+	e.hp = 1
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	await step(2)
+	if a.play_log.get("ko", 0) != 1: return "KO 沒有音效"
+	return ""
+
+func t_sfx_pool():
+	var a = main.audio
+	var pitches := []
+	for i in 12:
+		a.play("hit_light")
+	var same := 0
+	for v in a.voices:
+		if v.playing and v.get_meta("sfx", "") == "hit_light":
+			same += 1; pitches.append(v.pitch_scale)
+	if same > a.MAX_SAME: return "同時播放 %d 個，超過上限 %d" % [same, a.MAX_SAME]
+	if same == 0: return "沒有播放"
+	for i in 30: a.play("ui_click")
+	if a.active_voices() > a.MAX_VOICES: return "總聲道超過上限"
+	var vals := []
+	for i in 200:
+		a.play("hit_heavy")
+		for v in a.voices:
+			if v.get_meta("sfx", "") == "hit_heavy": vals.append(v.pitch_scale)
+		for v in a.voices: v.stop()
+	var mn: float = vals.min(); var mx: float = vals.max()
+	if mn < 0.919 or mx > 1.081: return "音高超出 ±8%%（%.3f~%.3f）" % [mn, mx]
+	if mx - mn < 0.08: return "音高沒有隨機（%.3f~%.3f）" % [mn, mx]
+	return ""
+
+func t_bgm_duck():
+	var a = main.audio
+	if a.music.stream == null or not a.music.stream.loop: return "BGM 沒有設定循環"
+	await _face_off(110)
+	p.meter = Feel.METER_MAX
+	await press("super")
+	await step(4)
+	if not a.duck: return "必殺時 BGM 沒有降音量"
+	await wait_until(func(): return p.state != "attack", 120)
+	await step(60)
+	if a.duck: return "必殺結束後沒有恢復音量"
+	await step(30)
+	e.reset_for_round(p.position.x + 90, -1)      # 必殺後對手可能還倒地（倒地打不到）
+	await step(2)
+	e.hp = 1
+	main.check_hit(p, e.hurtbox(), "light", [], 1.0)
+	await step(3)
+	if main.match_ctl.state != "end": return "沒有 KO（%s）" % main.match_ctl.state
+	if not a.duck: return "KO 慢動作時 BGM 沒有降音量"
+	if main.flash <= 0.3: return "KO 沒有閃白（%.2f）" % main.flash
+	return ""
+
+func t_web_unlock():
+	var a = main.audio
+	a.music.stop()
+	a.unlocked = false
+	a._try_start_music()
+	if a.music.playing: return "未互動前就開始播放"
+	var ev := InputEventScreenTouch.new()
+	ev.pressed = true
+	a._input(ev)
+	if not a.unlocked or not a.music.playing: return "第一次觸控後沒有播放音樂"
+	return ""
+
+func t_touch_m04():
+	var t = main.touch
+	if not t.enabled: return "對戰中觸控應啟用"
+	main.pause_game()
+	if t.enabled: return "暫停時觸控應停用"
+	main.resume_game()
+	if not t.enabled: return "繼續後觸控應啟用"
+	var pb: Rect2 = Rect2(main.menus.pause_btn.position, main.menus.pause_btn.size)
+	for b in t.buttons:
+		var r := Rect2(b.center - Vector2(b.r, b.r), Vector2(b.r, b.r) * 2)
+		if r.intersects(pb): return "%s 壓到暫停鍵" % b.label
+		if r.position.y < 100: return "%s 壓到上方 HUD" % b.label
+	main.go_menu()
+	if t.enabled: return "主選單時觸控應停用"
 	return ""

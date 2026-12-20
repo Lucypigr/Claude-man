@@ -140,6 +140,7 @@ func tick(dt: float) -> void:
 				game.add_shake(4.0)
 			else:
 				state = "down"; timer = Feel.DUMMY_RECOVER_DELAY
+				if game and game.has_method("sfx"): game.sfx("thud")
 				juggle_hits = 0; hang_t = 0.0
 	queue_redraw()
 

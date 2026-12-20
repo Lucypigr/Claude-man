@@ -2,21 +2,22 @@ class_name Feel
 ## ★ 所有手感參數集中在這裡調整 ★
 ## 時間單位：秒；距離：像素；速度：像素/秒。
 
+# sfx：命中音效名稱（scripts/audio.gd 的 SFX）
 # recoil：命中時攻擊方的反彈速度（x 為反方向），讓飛踢踢中後彈回而不是穿過去。
 # ---- 命中手感：每招透過 "hit" 欄位引用這裡的設定 ----
 const HIT := {
-	"light":    {"damage": 6,  "hitstop": 0.06, "shake": 5.0,  "knockback": Vector2(240, 0),    "launch": false, "sparks": 10},
-	"light2":   {"damage": 7,  "hitstop": 0.07, "shake": 6.0,  "knockback": Vector2(300, 0),    "launch": false, "sparks": 12},
-	"finisher": {"damage": 12, "hitstop": 0.10, "shake": 11.0, "knockback": Vector2(620, -620), "launch": true,  "sparks": 20, "recoil": Vector2(-120, -200)},
-	"heavy":    {"damage": 18, "hitstop": 0.12, "shake": 15.0, "knockback": Vector2(900, -680), "launch": true,  "sparks": 26, "recoil": Vector2(-220, -320)},
+	"light":    {"damage": 6,  "hitstop": 0.06, "shake": 5.0,  "knockback": Vector2(240, 0),    "launch": false, "sparks": 10, "sfx": "hit_light"},
+	"light2":   {"damage": 7,  "hitstop": 0.07, "shake": 6.0,  "knockback": Vector2(300, 0),    "launch": false, "sparks": 12, "sfx": "hit_light"},
+	"finisher": {"damage": 12, "hitstop": 0.10, "shake": 11.0, "knockback": Vector2(620, -620), "launch": true,  "sparks": 20, "recoil": Vector2(-120, -200), "sfx": "hit_heavy"},
+	"heavy":    {"damage": 18, "hitstop": 0.12, "shake": 15.0, "knockback": Vector2(900, -680), "launch": true,  "sparks": 26, "recoil": Vector2(-220, -320), "sfx": "hit_heavy"},
 	# ---- M02 ----
-	"launcher":  {"damage": 9, "hitstop": 0.09, "shake": 8.0,  "knockback": Vector2(40, -1120), "launch": true, "sparks": 18, "chase": true},
-	"air_light": {"damage": 5, "hitstop": 0.06, "shake": 4.0,  "knockback": Vector2(60, -90),   "launch": false, "sparks": 10, "hang": true},
-	"air_last":  {"damage": 8, "hitstop": 0.08, "shake": 7.0,  "knockback": Vector2(160, -160), "launch": false, "sparks": 14, "hang": true},
-	"slam":      {"damage": 14, "hitstop": 0.12, "shake": 16.0, "knockback": Vector2(220, 1500), "launch": true, "sparks": 24, "slam": true},
-	"dash_slash":{"damage": 10, "hitstop": 0.08, "shake": 9.0,  "knockback": Vector2(260, -320), "launch": true, "sparks": 18},
-	"super_hit": {"damage": 4, "hitstop": 0.04, "shake": 5.0,  "knockback": Vector2(60, -260),  "launch": true, "sparks": 10, "hang": true, "ignore_limit": true, "meter": 0, "super": true},
-	"super_final":{"damage": 25, "hitstop": 0.20, "shake": 24.0, "knockback": Vector2(1100, -900), "launch": true, "sparks": 40, "meter": 0, "super": true},
+	"launcher":  {"damage": 9, "hitstop": 0.09, "shake": 8.0,  "knockback": Vector2(40, -1120), "launch": true, "sparks": 18, "chase": true, "sfx": "hit_launcher"},
+	"air_light": {"damage": 5, "hitstop": 0.06, "shake": 4.0,  "knockback": Vector2(60, -90),   "launch": false, "sparks": 10, "hang": true, "sfx": "hit_light"},
+	"air_last":  {"damage": 8, "hitstop": 0.08, "shake": 7.0,  "knockback": Vector2(160, -160), "launch": false, "sparks": 14, "hang": true, "sfx": "hit_heavy"},
+	"slam":      {"damage": 14, "hitstop": 0.12, "shake": 16.0, "knockback": Vector2(220, 1500), "launch": true, "sparks": 24, "slam": true, "sfx": "hit_slam"},
+	"dash_slash":{"damage": 10, "hitstop": 0.08, "shake": 9.0,  "knockback": Vector2(260, -320), "launch": true, "sparks": 18, "sfx": "hit_heavy"},
+	"super_hit": {"damage": 4, "hitstop": 0.04, "shake": 5.0,  "knockback": Vector2(60, -260),  "launch": true, "sparks": 10, "hang": true, "ignore_limit": true, "meter": 0, "super": true, "sfx": "hit_super"},
+	"super_final":{"damage": 25, "hitstop": 0.20, "shake": 24.0, "knockback": Vector2(1100, -900), "launch": true, "sparks": 40, "meter": 0, "super": true, "sfx": "hit_super_final"},
 }
 
 # ---- 連擊取消時間窗（招式內時間，Vector2(開始, 結束)） ----
